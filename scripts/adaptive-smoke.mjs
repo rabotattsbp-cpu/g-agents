@@ -8,5 +8,7 @@ const result=await runAdaptiveExperiment({runner,sandbox:createSandbox(),onAttem
 console.log("ADAPTIVE_RESULT "+JSON.stringify(result));
 assert.equal(result.state,"EXPERIMENT_PASSED");
 assert.ok(result.attempts.length>=1&&result.attempts.length<=2);
-const last=result.attempts.at(-1);assert.equal(last.baselineMatched,23);assert.equal(last.reviewMatched,4);assert.equal(last.sandboxRuns,2);
+const last=result.attempts.at(-1);assert.equal(last.baselineMatched,23);assert.equal(last.reviewMatched,4);assert.equal(last.sandboxRuns,result.attempts.length===2?3:2);
+assert.equal(last.replayCases,result.attempts.length===2?27:0);
+assert.equal(last.replayMatched,last.replayCases);
 assert.equal(result.budget.attempted,3*result.attempts.length);
