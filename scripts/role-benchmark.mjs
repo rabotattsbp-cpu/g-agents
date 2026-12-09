@@ -1,0 +1,10 @@
+import assert from "node:assert/strict";
+import {createLocalModelRunner} from "../src/model-runner.mjs";
+import {createSandbox} from "../src/sandbox.mjs";
+import {runRoleBenchmark} from "../src/role-benchmark.mjs";
+const model=process.argv[2],pass=Number(process.argv[3]);
+assert.ok([1,2].includes(pass));
+const runner=createLocalModelRunner({model,maxCalls:9,maxTokens:256,contextTokens:1024,timeoutMs:90000});
+const result=await runRoleBenchmark({runner,sandbox:createSandbox(),onResult:row=>console.log("ROLE_TASK "+JSON.stringify({model,pass,...row}))});
+assert.equal(result.budget.attempted,9);assert.equal(result.rows.length,9);
+console.log("ROLE_SCORE "+JSON.stringify({model,pass,roles:result.roles,budget:result.budget}));
