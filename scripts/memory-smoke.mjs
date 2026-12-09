@@ -7,6 +7,7 @@ import {createRoleRuntime} from "../src/role-runtime.mjs";
 import {createSandbox} from "../src/sandbox.mjs";
 import {openExperimentMemory} from "../src/experiment-memory.mjs";
 import {runRememberedExperiment} from "../src/memory-experiment.mjs";
+import {retrieveExperience,attachExperience} from "../src/experience.mjs";
 const model="qwen2.5-coder:1.5b",models={Director:model,Developer:model,Inspector:model};
 const root=mkdtempSync(join(tmpdir(),"g-memory-live-"));chmodSync(root,0o700);const key=randomBytes(32);
 try{
@@ -28,4 +29,16 @@ try{
  assert.equal(result.result.budget.attempted,5);
  assert.throws(()=>openExperimentMemory(root,key).begin("repair",restored.identity));
  console.log("MEMORY_REPAIR PASS "+JSON.stringify({result:restored.result,attempts:restored.attempts,budget:result.result.budget}));
+ const reopened=openExperimentMemory(root,key);
+ const experience=retrieveExperience({memory:reopened,sessionIds:["repair"],candidateSha,models});
+ assert.equal(experience.repaired,1);assert.equal(experience.completed,1);
+ const next=createRoleRuntime({models,maxAttempts:2}),seen=[];
+ const observed={...next,propose(role,task){assert.ok(task.includes('"repaired":1'));seen.push(role);return next.propose(role,task)},proposeExpression(task){assert.ok(task.includes('"repaired":1'));seen.push("Developer");return next.proposeExpression(task)},proposeReview(task){assert.ok(task.includes('"repaired":1'));seen.push("Inspector");return next.proposeReview(task)}};
+ const continuation=await runRememberedExperiment({memory:reopened,id:"experience",candidateSha,runner:attachExperience({runner:observed,experience}),sandbox:createSandbox()});
+ assert.equal(continuation.result.state,"EXPERIMENT_PASSED");assert.deepEqual(seen.slice(0,3),["Director","Developer","Inspector"]);
+ const final=continuation.result.attempts.at(-1);
+ assert.equal(final.baselineMatched,23);assert.equal(final.reviewMatched,4);assert.equal(final.replayMatched,final.replayCases);
+ assert.equal(continuation.result.budget.attempted,3*continuation.result.attempts.length);
+ assert.equal(openExperimentMemory(root,key).recover("experience").result,"EXPERIMENT_PASSED");
+ console.log("EXPERIENCE_LIVE PASS "+JSON.stringify({experience,roles:seen,attempts:continuation.result.attempts,budget:continuation.result.budget}));
 }finally{rmSync(root,{recursive:true,force:true})}
