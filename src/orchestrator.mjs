@@ -5,7 +5,14 @@ const need=(ok,message)=>{if(!ok)throw new Error(message)};
 const string=(v)=>typeof v==="string"&&v.trim().length>0&&v.length<=2000;
 const sha=v=>typeof v==="string"&&SHA.test(v);
 const uniqueStrings=v=>Array.isArray(v)&&v.length>0&&v.length<=100&&v.every(string)&&new Set(v).size===v.length;
-const validPath=p=>string(p)&&!p.startsWith("/")&&!p.includes("\\")&&!p.split("/").some(s=>s===""||s==="."||s==="..")&&!/[\x00-\x1f*?]/.test(p)&&p!==".git"&&!p.startsWith(".git/")&&!p.startsWith(".github/workflows/")&&!p.split("/").some(s=>s.startsWith(".env"));
+// Portable exact paths only. Reject case aliases, Windows device names and sensitive metadata.
+const validPath=p=>{
+ if(!string(p)||p.length>240||! /^[A-Za-z0-9._/-]+$/.test(p))return false;
+ const parts=p.toLowerCase().split("/");
+ if(parts.some(s=>!s||s==="."||s===".."||s.endsWith(".")||s===".git"||s.startsWith(".env")||/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/.test(s)))return false;
+ return !parts.some((s,i)=>s===".github"&&(parts[i+1]==="workflows"||i===parts.length-1));
+};
+const uniquePaths=v=>uniqueStrings(v)&&v.every(validPath)&&new Set(v.map(p=>p.toLowerCase())).size===v.length;
 const copy=x=>structuredClone(x);
 export function createOrchestrator(){
  const tasks=new Map(),journal=[];
@@ -17,8 +24,8 @@ export function createOrchestrator(){
    const {id,project,baseSha,registrySha,goal,paths,risk,checks}=input;
    need(typeof id==="string"&&ID.test(id)&&!tasks.has(id),"invalid or duplicate task ID");
    need(typeof project==="string"&&/^g-[a-z0-9-]+$/.test(project)&&sha(baseSha)&&sha(registrySha)&&string(goal),"invalid task identity");
-   need(uniqueStrings(paths)&&paths.every(validPath)&&uniqueStrings(checks),"invalid scope or checks");
-   need(Object.hasOwn(risks,risk),"unknown risk: classify critical before planning");
+   need(uniquePaths(paths)&&uniqueStrings(checks),"invalid scope or checks");
+   need(typeof risk==="string"&&Object.hasOwn(risks,risk),"unknown risk: classify critical before planning");
    return commit({id,project,baseSha,registrySha,goal,paths:copy(paths),risk,checks:copy(checks),state:"PLANNED"},role,action)
   }
   const t=copy(get(input.id));
@@ -26,7 +33,7 @@ export function createOrchestrator(){
    need(t.state==="PLANNED"&&input.baseSha===t.baseSha,"invalid start or stale base");t.state="IN_PROGRESS";
   }else if(role==="Developer"&&action==="submit"){
    need(t.state==="IN_PROGRESS"&&sha(input.headSha)&&input.headSha!==t.baseSha,"invalid submission");
-   need(input.baseSha===t.baseSha&&uniqueStrings(input.changedPaths)&&input.changedPaths.every(p=>t.paths.includes(p)),"stale base or out of scope");
+   need(input.baseSha===t.baseSha&&uniquePaths(input.changedPaths)&&input.changedPaths.every(p=>t.paths.includes(p)),"stale base or out of scope");
    need(typeof input.pr==="number"&&Number.isSafeInteger(input.pr)&&input.pr>0,"invalid PR");
    t.headSha=input.headSha;t.pr=input.pr;t.changedPaths=copy(input.changedPaths);t.state="REVIEW";delete t.review;
   }else if(role==="Inspector"&&action==="review"){
