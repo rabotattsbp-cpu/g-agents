@@ -1,4 +1,4 @@
-import {mkdirSync,lstatSync,openSync,closeSync,writeFileSync,readFileSync,fsyncSync,fstatSync,readdirSync,constants} from "node:fs";
+import {mkdirSync,lstatSync,openSync,closeSync,writeFileSync,readSync,fsyncSync,fstatSync,opendirSync,constants} from "node:fs";
 import {join,isAbsolute} from "node:path";
 import {createHmac,timingSafeEqual} from "node:crypto";
 const sha=x=>typeof x==="string"&&x.length===64&&/^[a-f0-9]+$/.test(x);
@@ -38,12 +38,14 @@ export function openExperimentMemory(root,key){
  const mac=v=>createHmac("sha256",secret).update(JSON.stringify(v)).digest("hex");
  const pathFor=id=>{if(!idOK(id))throw Error("invalid session id");privateDir(root);return join(root,id)};
  function read(id){
-  const dir=pathFor(id);privateDir(dir);const names=readdirSync(dir).sort();
+  const dir=pathFor(id);privateDir(dir);const names=[];const entries=opendirSync(dir,{bufferSize:5});
+  try{for(let e;(e=entries.readSync())!==null;){if(names.length===4)throw Error("memory record capacity exceeded");names.push(e.name)}}finally{entries.closeSync()}
+  names.sort();
   if(names.length<1||names.length>4||!names.every((n,i)=>n===String(i)+".json"))throw Error("invalid memory record sequence");
   const records=[];let previous=null;
   for(let i=0;i<names.length;i++){
    const fd=openSync(join(dir,names[i]),constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
-   let v;try{const st=fstatSync(fd);if(!st.isFile()||st.nlink!==1||st.uid!==process.getuid()||(st.mode&0o077)!==0||st.size>8192)throw Error("unsafe memory record");v=JSON.parse(readFileSync(fd,"utf8"))}finally{closeSync(fd)}
+   let v;try{const st=fstatSync(fd);if(!st.isFile()||st.nlink!==1||st.uid!==process.getuid()||(st.mode&0o077)!==0||st.size>8192)throw Error("unsafe memory record");const buf=Buffer.alloc(8193);let n=0;while(n<buf.length){const got=readSync(fd,buf,n,buf.length-n,null);if(got===0)break;n+=got}if(n>8192)throw Error("memory record capacity exceeded");v=JSON.parse(buf.subarray(0,n).toString("utf8"))}finally{closeSync(fd)}
    exact(v,["body","mac"]);exact(v.body,["session","seq","previous","type","data"]);
    if(!sha(v.mac)||!timingSafeEqual(Buffer.from(v.mac,"hex"),Buffer.from(mac(v.body),"hex"))||v.body.session!==id||v.body.seq!==i||v.body.previous!==previous)throw Error("memory authentication failed");
    const b=v.body;let data;
