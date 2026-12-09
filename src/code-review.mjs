@@ -2,7 +2,7 @@ import {createHash} from "node:crypto";
 import {normalizeExpression,runCodeExperiment} from "./code-pipeline.mjs";
 const hash=x=>createHash("sha256").update(x).digest("hex");
 export function parseReviewCase(text){
- if(typeof text!=="string"||text.length>15||! /^-?[0-9]{1,6},-?[0-9]{1,6}$/.test(text))throw Error("invalid inspector case");
+ if(typeof text!=="string"||text.length>15||text.trim()!==text||! /^-?[0-9]{1,6},-?[0-9]{1,6}$/.test(text))throw Error("invalid inspector case");
  const pair=text.split(",").map(Number);
  if(pair.length!==2||!pair.every(n=>Number.isSafeInteger(n)&&Math.abs(n)<=999999))throw Error("invalid inspector operands");
  return Object.freeze(pair);
