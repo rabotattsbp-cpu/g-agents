@@ -7,7 +7,7 @@ const bounded=(n,min,max)=>Number.isSafeInteger(n)&&n>=min&&n<=max;
 export function createLocalModelRunner({port=11434,maxCalls=3,maxTokens=96,contextTokens=1024,timeoutMs=30000}={}){
  if(!bounded(port,1,65535)||!bounded(maxCalls,1,12)||!bounded(maxTokens,16,256)||!bounded(contextTokens,512,4096)||!bounded(timeoutMs,100,120000))throw Error("invalid model budget");
  let attempted=0,active=false,stopped=false,generatedTokens=0,promptTokens=0,killActive=null;
- async function propose(role,task){
+ async function request(role,task,mode="proposal"){
   if(!["Director","Developer","Inspector"].includes(role)||typeof task!=="string"||!task.trim()||Buffer.byteLength(task)>4096)throw Error("invalid role or task");
   if(stopped||attempted>=maxCalls||active)throw Error("model budget stopped, exhausted or busy");
   attempted++;active=true;
@@ -23,12 +23,12 @@ export function createLocalModelRunner({port=11434,maxCalls=3,maxTokens=96,conte
     child.stdin.on("error",()=>stop("worker input failed"));
     child.on("error",()=>{failure??="worker start failed"});
     child.on("close",code=>{clearTimeout(timer);killActive=null;if(failure||code!==0)reject(Error(failure||"model worker failed"));else try{resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")))}catch{reject(Error("invalid worker output"))}});
-    child.stdin.end(JSON.stringify({port,role,task,maxTokens,contextTokens,timeoutMs}));
+    child.stdin.end(JSON.stringify({port,role,task,maxTokens,contextTokens,timeoutMs,mode}));
    });
    if(!output||output.model!=="smollm2:135m"||typeof output.summary!=="string"||!bounded(output.generatedTokens,1,maxTokens)||!bounded(output.promptTokens,0,contextTokens))throw Error("invalid worker accounting");
    generatedTokens+=output.generatedTokens;promptTokens+=output.promptTokens;
-   return Object.freeze({...output,role,kind:"untrusted-proposal"});
+   return Object.freeze({...output,role,kind:mode==="expression"?"untrusted-expression":"untrusted-proposal"});
   }finally{active=false;killActive=null}
  }
- return Object.freeze({propose,stop(){stopped=true;killActive?.()},status(){return Object.freeze({attempted,remaining:maxCalls-attempted,active,stopped,generatedTokens,promptTokens,maxRequestedGeneratedTokens:maxCalls*maxTokens})}});
+ return Object.freeze({propose:(role,task)=>request(role,task),proposeExpression:task=>request("Developer",task,"expression"),stop(){stopped=true;killActive?.()},status(){return Object.freeze({attempted,remaining:maxCalls-attempted,active,stopped,generatedTokens,promptTokens,maxRequestedGeneratedTokens:maxCalls*maxTokens})}});
 }
