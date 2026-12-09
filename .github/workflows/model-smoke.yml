@@ -6,6 +6,8 @@ on:
       - 'scripts/model-smoke.mjs'
       - 'scripts/code-smoke.mjs'
       - 'src/code-pipeline.mjs'
+      - 'src/code-review.mjs'
+      - 'test/code-review.test.mjs'
       - 'src/sandbox*.mjs'
       - 'test/code-pipeline.test.mjs'
       - 'test/model-runner.test.mjs'
