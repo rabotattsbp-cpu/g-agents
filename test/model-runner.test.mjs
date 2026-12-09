@@ -14,7 +14,7 @@ async function fixture(t,mode="ok"){
   if(mode==="redirect"){res.writeHead(302,{Location:"http://example.invalid/"});res.end();return}
   if(mode==="large"){res.end("x".repeat(70000));return}
   res.setHeader("Content-Type","application/json");
-  res.end(JSON.stringify({model:v.model,done:true,message:{role:"assistant",content:JSON.stringify(mode==="extra"?{summary:"fixture",command:"run"}:{summary:mode==="expression"?"a+b":"fixture"}),...(mode==="tools"?{tool_calls:[{}]}:{})},eval_count:mode==="tokens"?97:8,prompt_eval_count:40}));
+  res.end(JSON.stringify({model:v.model,done:true,message:{role:"assistant",content:mode==="invalid-json"?'{"summary":':JSON.stringify(mode==="extra"?{summary:"fixture",command:"run"}:{summary:mode==="expression"?"a+b":"fixture"}),...(mode==="tools"?{tool_calls:[{}]}:{})},done_reason:mode==="truncated"?"length":"stop",eval_count:mode==="tokens"?97:8,prompt_eval_count:40}));
  });
  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));t.after(()=>{server.closeAllConnections();server.close()});
  return {port:server.address().port,count:()=>requests};
@@ -28,3 +28,5 @@ test("stress: rejected roles and oversized prompts never send a request",async t
 test("Developer expression uses dedicated prompt and shares model call budget",async t=>{const f=await fixture(t,"expression");const r=createLocalModelRunner({port:f.port,maxCalls:1});const p=await r.proposeExpression("sum a and b");assert.equal(p.kind,"untrusted-expression");assert.equal(p.role,"Developer");assert.equal(p.summary,"a+b");await assert.rejects(r.propose("Inspector","fixture"),/budget/);assert.equal(f.count(),1)});
 
 test("worker diagnostics expose only allowlisted failure codes",async t=>{const f=await fixture(t,"extra");const r=createLocalModelRunner({port:f.port,maxCalls:1});await assert.rejects(r.propose("Director","fixture"),/PROPOSAL_SCHEMA/);assert.equal(r.status().attempted,1)});
+
+test("truncated output and invalid model JSON have distinct fail-closed codes",async t=>{for(const [mode,expected] of [["invalid-json","CONTENT_JSON"],["truncated","GENERATION_LIMIT"]]){const f=await fixture(t,mode);const r=createLocalModelRunner({port:f.port,maxCalls:1});await assert.rejects(r.propose("Director","fixture"),new RegExp(expected));assert.equal(r.status().generatedTokens,0)}});
