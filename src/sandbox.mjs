@@ -37,7 +37,7 @@ export function createSandbox(){
     });
     try{await cleanup(req.name)}catch(e){disabled=true;throw e}
     // Docker infrastructure errors must never be treated as a completed code test.
-    if(result.reason==="spawn_error"||(!result.reason&&[125,126,127,null].includes(result.exitCode)))throw Error("sandbox infrastructure failure");
+    if(result.reason==="spawn_error"||(!result.reason&&[125,126,127,null].includes(result.exitCode))){disabled=true;throw Error("sandbox infrastructure failure")}
     return Object.freeze({...result,ok:result.exitCode===0&&!result.reason});
    }finally{active=false}
   },
