@@ -1,4 +1,5 @@
 import test from "node:test";
+import {createHash} from "node:crypto";
 import assert from "node:assert/strict";
 import {mkdtempSync,chmodSync,rmSync,readFileSync,linkSync,writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
@@ -13,3 +14,5 @@ test("regression: permissions rechecked on open handle",t=>{const d=fixture(t),j
 test("regression: hard-linked snapshots rejected",t=>{const {d,j}=review(t);linkSync(join(d,"journal.json"),join(d,"duplicate"));assert.throws(()=>j.history(),/unsafe journal/);});
 test("regression: nested ignored fields cannot reach disk",t=>{const {d,j}=review(t),file=join(d,"journal.json"),before=readFileSync(file,"utf8");const evidence=[1,2,3].map(n=>({check:"test",headSha,result:"success",runId:String(n)}));const pass={id:"T",baseSha,headSha,verdict:"PASS",evidence,independent:true,compatibility:true,stress:true};assert.throws(()=>j.act("Inspector","review",{...pass,reason:{secret:"fixture"}}),/invalid text/);assert.throws(()=>j.act("Inspector","review",{...pass,verdict:"FAIL",reason:"failed",evidence:[{check:{nested:true},headSha,result:"success",runId:"1"}]}),/invalid evidence/);assert.equal(readFileSync(file,"utf8"),before);assert.equal(j.get("T").state,"REVIEW");});
 test("regression: malformed snapshot does not recreate empty journal",t=>{const {d,j}=review(t);writeFileSync(join(d,"journal.json"),"{");assert.throws(()=>j.history());assert.equal(readFileSync(join(d,"journal.json"),"utf8"),"{");});
+
+test("regression: noncanonical journal events fail closed even with recomputed digest",t=>{const {d,j}=review(t),file=join(d,"journal.json"),before=readFileSync(file,"utf8");for(const mutate of [x=>{x.events[0].extra="fixture"},x=>{x.events[0].input.extra="fixture"}]){const data=JSON.parse(before);mutate(data);data.digest=createHash("sha256").update(JSON.stringify(data.events)).digest("hex");const altered=JSON.stringify(data);writeFileSync(file,altered);assert.throws(()=>j.history(),/invalid event|noncanonical/);assert.equal(readFileSync(file,"utf8"),altered)}writeFileSync(file,before);assert.equal(j.get("T").state,"REVIEW")});
