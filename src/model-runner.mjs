@@ -4,7 +4,8 @@ import {tmpdir} from "node:os";
 const worker=fileURLToPath(new URL("./model-worker.mjs",import.meta.url));
 const bounded=(n,min,max)=>Number.isSafeInteger(n)&&n>=min&&n<=max;
 // One trusted child per request; this is process separation, NOT an OS security sandbox.
-export function createLocalModelRunner({port=11434,maxCalls=3,maxTokens=96,contextTokens=1024,timeoutMs=30000}={}){
+export function createLocalModelRunner({port=11434,maxCalls=3,maxTokens=96,contextTokens=1024,timeoutMs=30000,model="smollm2:135m"}={}){
+ if(!["smollm2:135m","smollm2:360m","qwen2.5-coder:0.5b","qwen2.5-coder:1.5b"].includes(model))throw Error("model not allowed");
  if(!bounded(port,1,65535)||!bounded(maxCalls,1,12)||!bounded(maxTokens,16,256)||!bounded(contextTokens,512,4096)||!bounded(timeoutMs,100,120000))throw Error("invalid model budget");
  let attempted=0,active=false,stopped=false,generatedTokens=0,promptTokens=0,killActive=null;
  async function request(role,task,mode="proposal"){
@@ -23,9 +24,9 @@ export function createLocalModelRunner({port=11434,maxCalls=3,maxTokens=96,conte
     child.stdin.on("error",()=>stop("worker input failed"));
     child.on("error",()=>{failure??="worker start failed"});
     child.on("close",code=>{clearTimeout(timer);killActive=null;if(failure||code!==0)reject(Error(failure||"model worker failed: "+(Buffer.concat(errors).toString("utf8").match(/^G_WORKER_ERROR (CONFIGURATION|MODE|ENDPOINT|RESPONSE_LIMIT|RESPONSE_SCHEMA|TOKEN_ACCOUNTING|PROPOSAL_SCHEMA|API_JSON|CONTENT_JSON|GENERATION_LIMIT|EXPRESSION_CHARSET|REVIEW_CASE|INVALID_JSON|TIMEOUT|WORKER_ERROR)\n$/)?.[1]??"UNCLASSIFIED")));else try{resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")))}catch{reject(Error("invalid worker output"))}});
-    child.stdin.end(JSON.stringify({port,role,task,maxTokens,contextTokens,timeoutMs,mode}));
+    child.stdin.end(JSON.stringify({port,role,task,maxTokens,contextTokens,timeoutMs,mode,model}));
    });
-   if(!output||output.model!=="smollm2:135m"||typeof output.summary!=="string"||!bounded(output.generatedTokens,1,maxTokens)||!bounded(output.promptTokens,0,contextTokens))throw Error("invalid worker accounting");
+   if(!output||output.model!==model||typeof output.summary!=="string"||!bounded(output.generatedTokens,1,maxTokens)||!bounded(output.promptTokens,0,contextTokens))throw Error("invalid worker accounting");
    generatedTokens+=output.generatedTokens;promptTokens+=output.promptTokens;
    return Object.freeze({...output,role,kind:mode==="expression"?"untrusted-expression":mode==="review"?"untrusted-review-case":"untrusted-proposal"});
   }finally{active=false;killActive=null}
