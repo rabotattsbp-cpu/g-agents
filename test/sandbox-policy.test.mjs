@@ -4,7 +4,7 @@ import {buildSandboxRequest,sandboxImage} from "../src/sandbox-policy.mjs";
 test("sandbox fixed command, network, privileges and resource limits",()=>{
  const r=buildSandboxRequest("console.log(42)");
  for(const flag of ["--rm","--read-only","--cap-drop","--security-opt","--pids-limit","--memory","--memory-swap","--cpus","--tmpfs","--log-driver"])assert.ok(r.args.includes(flag));
- for(const [k,v] of [["--network","none"],["--user","65534:65534"],["--pull","never"],["--entrypoint","node"],["--memory","128m"],["--cpus","0.5"]])assert.equal(r.args[r.args.indexOf(k)+1],v);
+ for(const [k,v] of [["--network","none"],["--ipc","none"],["--user","65534:65534"],["--pull","never"],["--entrypoint","node"],["--memory","128m"],["--cpus","0.5"]])assert.equal(r.args[r.args.indexOf(k)+1],v);
  for(const flag of ["--privileged","--volume","-v","--mount","--env","--env-file","--pid","--device"])assert.ok(!r.args.includes(flag));
  assert.equal(r.args.at(-4),sandboxImage);assert.equal(r.args.at(-1),"-");
 });
