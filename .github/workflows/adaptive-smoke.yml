@@ -6,6 +6,8 @@ on:
       - 'src/journal.mjs'
       - 'test/orchestrator.test.mjs'
       - 'test/journal-regression.test.mjs'
+      - 'src/experience.mjs'
+      - 'test/experience.test.mjs'
       - 'src/experiment-memory.mjs'
       - 'src/memory-experiment.mjs'
       - 'test/experiment-memory.test.mjs'
