@@ -1,0 +1,12 @@
+import assert from "node:assert/strict";
+import {createRoleRuntime} from "../src/role-runtime.mjs";
+import {createSandbox} from "../src/sandbox.mjs";
+import {runAdaptiveExperiment} from "../src/adaptive-experiment.mjs";
+const model="qwen2.5-coder:1.5b";
+const runner=createRoleRuntime({models:{Director:model,Developer:model,Inspector:model},maxAttempts:2});
+const result=await runAdaptiveExperiment({runner,sandbox:createSandbox(),onAttempt:e=>console.log("ADAPTIVE_ATTEMPT "+JSON.stringify(e))});
+console.log("ADAPTIVE_RESULT "+JSON.stringify(result));
+assert.equal(result.state,"EXPERIMENT_PASSED");
+assert.ok(result.attempts.length>=1&&result.attempts.length<=2);
+const last=result.attempts.at(-1);assert.equal(last.baselineMatched,23);assert.equal(last.reviewMatched,4);assert.equal(last.sandboxRuns,2);
+assert.equal(result.budget.attempted,3*result.attempts.length);
