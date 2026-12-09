@@ -21,8 +21,8 @@ jobs:
           persist-credentials: false
       - name: Provision experimental runtime
         run: |
-          docker pull node:22-bookworm-slim
-          docker image inspect node:22-bookworm-slim --format '{{json .RepoDigests}}'
+          docker pull node@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
+          docker image inspect node@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb --format '{{json .RepoDigests}}'
       - name: Run real sandbox boundary and stress checks
         run: node scripts/sandbox-smoke.mjs
       - name: Confirm no experimental containers remain
