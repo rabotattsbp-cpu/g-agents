@@ -9,11 +9,12 @@ async function fixture(t,mode="ok"){
   assert.equal(req.method,"POST");assert.equal(req.url,"/api/chat");
   let body="";for await(const b of req)body+=b;const v=JSON.parse(body);
   assert.equal(v.model,"smollm2:135m");assert.equal(v.stream,false);assert.equal(v.tools,undefined);assert.equal(v.keep_alive,0);assert.equal(v.options.num_predict,96);
+  if(mode==="expression")assert.ok(v.messages[0].content.includes("Generate only a JavaScript arithmetic expression"));
   if(mode==="hang")return;
   if(mode==="redirect"){res.writeHead(302,{Location:"http://example.invalid/"});res.end();return}
   if(mode==="large"){res.end("x".repeat(70000));return}
   res.setHeader("Content-Type","application/json");
-  res.end(JSON.stringify({model:v.model,done:true,message:{role:"assistant",content:JSON.stringify(mode==="extra"?{summary:"fixture",command:"run"}:{summary:"fixture"}),...(mode==="tools"?{tool_calls:[{}]}:{})},eval_count:mode==="tokens"?97:8,prompt_eval_count:40}));
+  res.end(JSON.stringify({model:v.model,done:true,message:{role:"assistant",content:JSON.stringify(mode==="extra"?{summary:"fixture",command:"run"}:{summary:mode==="expression"?"a+b":"fixture"}),...(mode==="tools"?{tool_calls:[{}]}:{})},eval_count:mode==="tokens"?97:8,prompt_eval_count:40}));
  });
  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));t.after(()=>{server.closeAllConnections();server.close()});
  return {port:server.address().port,count:()=>requests};
@@ -23,3 +24,5 @@ test("reject malformed model output, tools, oversized response, excessive tokens
 test("timeout and busy gate, no retries",async t=>{const f=await fixture(t,"hang");const r=createLocalModelRunner({port:f.port,timeoutMs:300});const p=r.propose("Director","fixture");await assert.rejects(r.propose("Developer","fixture"),/busy/);await assert.rejects(p);assert.equal(r.status().attempted,1);assert.equal(r.status().active,false)});
 test("stop cancels child and blocks future steps",async t=>{const f=await fixture(t,"hang");const r=createLocalModelRunner({port:f.port});const p=r.propose("Inspector","fixture");r.stop();await assert.rejects(p);await assert.rejects(r.propose("Director","fixture"),/stopped/);assert.equal(r.status().stopped,true)});
 test("stress: rejected roles and oversized prompts never send a request",async t=>{const f=await fixture(t);const r=createLocalModelRunner({port:f.port});for(let i=0;i<1000;i++)await assert.rejects(r.propose("unknown","fixture"));await assert.rejects(r.propose("Director","x".repeat(4097)));assert.equal(f.count(),0);assert.equal(r.status().attempted,0)});
+
+test("Developer expression uses dedicated prompt and shares model call budget",async t=>{const f=await fixture(t,"expression");const r=createLocalModelRunner({port:f.port,maxCalls:1});const p=await r.proposeExpression("sum a and b");assert.equal(p.kind,"untrusted-expression");assert.equal(p.role,"Developer");assert.equal(p.summary,"a+b");await assert.rejects(r.propose("Inspector","fixture"),/budget/);assert.equal(f.count(),1)});
