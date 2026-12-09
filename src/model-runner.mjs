@@ -22,13 +22,13 @@ export function createLocalModelRunner({port=11434,maxCalls=3,maxTokens=96,conte
     child.stderr.on("data",b=>{errBytes+=b.length;if(errBytes>16384)stop("worker error output limit");else errors.push(b)});
     child.stdin.on("error",()=>stop("worker input failed"));
     child.on("error",()=>{failure??="worker start failed"});
-    child.on("close",code=>{clearTimeout(timer);killActive=null;if(failure||code!==0)reject(Error(failure||"model worker failed: "+(Buffer.concat(errors).toString("utf8").match(/^G_WORKER_ERROR (CONFIGURATION|MODE|ENDPOINT|RESPONSE_LIMIT|RESPONSE_SCHEMA|TOKEN_ACCOUNTING|PROPOSAL_SCHEMA|API_JSON|CONTENT_JSON|GENERATION_LIMIT|EXPRESSION_CHARSET|INVALID_JSON|TIMEOUT|WORKER_ERROR)\n$/)?.[1]??"UNCLASSIFIED")));else try{resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")))}catch{reject(Error("invalid worker output"))}});
+    child.on("close",code=>{clearTimeout(timer);killActive=null;if(failure||code!==0)reject(Error(failure||"model worker failed: "+(Buffer.concat(errors).toString("utf8").match(/^G_WORKER_ERROR (CONFIGURATION|MODE|ENDPOINT|RESPONSE_LIMIT|RESPONSE_SCHEMA|TOKEN_ACCOUNTING|PROPOSAL_SCHEMA|API_JSON|CONTENT_JSON|GENERATION_LIMIT|EXPRESSION_CHARSET|REVIEW_CASE|INVALID_JSON|TIMEOUT|WORKER_ERROR)\n$/)?.[1]??"UNCLASSIFIED")));else try{resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")))}catch{reject(Error("invalid worker output"))}});
     child.stdin.end(JSON.stringify({port,role,task,maxTokens,contextTokens,timeoutMs,mode}));
    });
    if(!output||output.model!=="smollm2:135m"||typeof output.summary!=="string"||!bounded(output.generatedTokens,1,maxTokens)||!bounded(output.promptTokens,0,contextTokens))throw Error("invalid worker accounting");
    generatedTokens+=output.generatedTokens;promptTokens+=output.promptTokens;
-   return Object.freeze({...output,role,kind:mode==="expression"?"untrusted-expression":"untrusted-proposal"});
+   return Object.freeze({...output,role,kind:mode==="expression"?"untrusted-expression":mode==="review"?"untrusted-review-case":"untrusted-proposal"});
   }finally{active=false;killActive=null}
  }
- return Object.freeze({propose:(role,task)=>request(role,task),proposeExpression:task=>request("Developer",task,"expression"),stop(){stopped=true;killActive?.()},status(){return Object.freeze({attempted,remaining:maxCalls-attempted,active,stopped,generatedTokens,promptTokens,maxRequestedGeneratedTokens:maxCalls*maxTokens})}});
+ return Object.freeze({propose:(role,task)=>request(role,task),proposeExpression:task=>request("Developer",task,"expression"),proposeReview:task=>request("Inspector",task,"review"),stop(){stopped=true;killActive?.()},status(){return Object.freeze({attempted,remaining:maxCalls-attempted,active,stopped,generatedTokens,promptTokens,maxRequestedGeneratedTokens:maxCalls*maxTokens})}});
 }
