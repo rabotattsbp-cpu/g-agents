@@ -50,8 +50,10 @@ export function openJournal(directory){
    if(raw.schema!==1||!Array.isArray(raw.events)||raw.events.length>MAX_EVENTS||digest(raw.events)!==raw.digest)throw Error("journal integrity check failed");
    const engine=createOrchestrator();
    for(const event of raw.events){
-    if(!event||typeof event.role!=="string"||typeof event.action!=="string")throw Error("invalid event");
-    engine.act(event.role,event.action,normalize(event.role,event.action,event.input));
+    if(!event||Array.isArray(event)||Object.keys(event).length!==3||!["role","action","input"].every(k=>Object.hasOwn(event,k))||typeof event.role!=="string"||typeof event.action!=="string")throw Error("invalid event");
+    const normalized=normalize(event.role,event.action,event.input);
+    if(JSON.stringify(normalized)!==JSON.stringify(event.input))throw Error("noncanonical journal event");
+    engine.act(event.role,event.action,normalized);
    }
    return {events:raw.events,engine};
   }finally{closeSync(fd)}
