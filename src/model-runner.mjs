@@ -14,15 +14,15 @@ export function createLocalModelRunner({port=11434,maxCalls=3,maxTokens=96,conte
   try{
    const output=await new Promise((resolve,reject)=>{
     const child=spawn(process.execPath,["--max-old-space-size=64",worker],{cwd:tmpdir(),env:{LANG:"C.UTF-8"},stdio:["pipe","pipe","pipe"],shell:false});
-    let failure=null,bytes=0,errBytes=0;const chunks=[];
+    let failure=null,bytes=0,errBytes=0;const chunks=[],errors=[];
     function stop(reason){failure??=reason;child.kill("SIGKILL")}
     killActive=()=>stop("model cancelled");
     const timer=setTimeout(()=>stop("model timeout"),timeoutMs+1000);
     child.stdout.on("data",b=>{bytes+=b.length;if(bytes>16384)stop("worker output limit");else chunks.push(b)});
-    child.stderr.on("data",b=>{errBytes+=b.length;if(errBytes>16384)stop("worker error output limit")});
+    child.stderr.on("data",b=>{errBytes+=b.length;if(errBytes>16384)stop("worker error output limit");else errors.push(b)});
     child.stdin.on("error",()=>stop("worker input failed"));
     child.on("error",()=>{failure??="worker start failed"});
-    child.on("close",code=>{clearTimeout(timer);killActive=null;if(failure||code!==0)reject(Error(failure||"model worker failed"));else try{resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")))}catch{reject(Error("invalid worker output"))}});
+    child.on("close",code=>{clearTimeout(timer);killActive=null;if(failure||code!==0)reject(Error(failure||"model worker failed: "+(Buffer.concat(errors).toString("utf8").match(/^G_WORKER_ERROR (CONFIGURATION|MODE|ENDPOINT|RESPONSE_LIMIT|RESPONSE_SCHEMA|TOKEN_ACCOUNTING|PROPOSAL_SCHEMA|INVALID_JSON|TIMEOUT|WORKER_ERROR)\n$/)?.[1]??"UNCLASSIFIED")));else try{resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")))}catch{reject(Error("invalid worker output"))}});
     child.stdin.end(JSON.stringify({port,role,task,maxTokens,contextTokens,timeoutMs,mode}));
    });
    if(!output||output.model!=="smollm2:135m"||typeof output.summary!=="string"||!bounded(output.generatedTokens,1,maxTokens)||!bounded(output.promptTokens,0,contextTokens))throw Error("invalid worker accounting");
