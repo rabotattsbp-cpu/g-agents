@@ -1,0 +1,38 @@
+name: G Agents real model smoke
+on:
+  pull_request:
+    paths:
+      - 'src/model-*.mjs'
+      - 'scripts/model-smoke.mjs'
+      - '.github/workflows/model-smoke.yml'
+permissions:
+  contents: read
+jobs:
+  local-model:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Start bounded experimental model server
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker pull ollama/ollama:0.13.5
+          docker image inspect ollama/ollama:0.13.5 --format '{{json .RepoDigests}}'
+          image_id=$(docker image inspect ollama/ollama:0.13.5 --format '{{.Id}}')
+          docker run -d --pull=never --name g-model-lab --cpus=2 --memory=3g --pids-limit=256 --security-opt=no-new-privileges -p 127.0.0.1:11434:11434 -e OLLAMA_NO_CLOUD=1 -e OLLAMA_NUM_PARALLEL=1 -e OLLAMA_MAX_LOADED_MODELS=1 -e OLLAMA_MAX_QUEUE=1 "$image_id"
+          for i in $(seq 1 30); do
+            if curl -fsS --max-time 2 http://127.0.0.1:11434/api/version; then break; fi
+            sleep 2
+          done
+          curl -fsS --max-time 3 http://127.0.0.1:11434/api/version
+          docker logs g-model-lab 2>&1 | grep -i 'cloud disabled.*true'
+          timeout 240 docker exec g-model-lab ollama pull smollm2:135m
+          docker exec g-model-lab ollama list | grep -E '^smollm2:135m[[:space:]]+9077fe9d2ae1'
+      - name: Run real model proposals for three roles
+        run: node scripts/model-smoke.mjs
+      - name: Destroy experimental server and model storage
+        if: always()
+        run: docker rm -fv g-model-lab || true
