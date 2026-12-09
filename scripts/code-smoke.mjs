@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {createLocalModelRunner} from "../src/model-runner.mjs";
 import {createSandbox} from "../src/sandbox.mjs";
 import {runCodeExperiment} from "../src/code-pipeline.mjs";
-const runner=createLocalModelRunner({maxCalls:3,maxTokens:96,contextTokens:1024,timeoutMs:90000});
+const runner=createLocalModelRunner({maxCalls:3,maxTokens:256,contextTokens:1024,timeoutMs:90000});
 const traced={async propose(role,task){console.log("LIVE_CODE_STAGE "+role+" START");const p=await runner.propose(role,task);console.log("LIVE_CODE_STAGE "+role+" RESPONSE");return p},async proposeExpression(task){console.log("LIVE_CODE_STAGE Developer START");const p=await runner.proposeExpression(task);console.log("LIVE_CODE_STAGE Developer RESPONSE");return p}};
 const sandbox=createSandbox();
 const result=await runCodeExperiment({runner:traced,sandbox:{async run(code,limits){console.log("LIVE_CODE_STAGE Sandbox START");const r=await sandbox.run(code,limits);console.log("LIVE_CODE_STAGE Sandbox RESULT");return r}}});
