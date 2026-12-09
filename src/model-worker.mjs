@@ -18,15 +18,16 @@ if(!response.ok||!response.body)throw Error("model endpoint unavailable");
 const reader=response.body.getReader(),chunks=[];let total=0;
 try{for(;;){const {done,value}=await reader.read();if(done)break;total+=value.byteLength;if(total>65536)throw Error("response too large");chunks.push(value)}}
 finally{await reader.cancel().catch(()=>{});reader.releaseLock()}
-const v=JSON.parse(Buffer.concat(chunks).toString("utf8"));
+let v;try{v=JSON.parse(Buffer.concat(chunks).toString("utf8"))}catch{throw Error("invalid API JSON")}
 if(v.model!==model||v.done!==true||v.message?.role!=="assistant"||v.message?.tool_calls?.length||typeof v.message?.content!=="string")throw Error("invalid model response");
 if(!Number.isSafeInteger(v.eval_count)||v.eval_count<1||v.eval_count>maxTokens||!Number.isSafeInteger(v.prompt_eval_count)||v.prompt_eval_count<0||v.prompt_eval_count>contextTokens)throw Error("invalid token accounting");
-const p=JSON.parse(v.message.content);
+if(v.done_reason==="length")throw Error("generation truncated");
+let p;try{p=JSON.parse(v.message.content)}catch{throw Error("invalid content JSON")}
 if(!p||Array.isArray(p)||Object.keys(p).length!==1||typeof p.summary!=="string"||!p.summary.trim()||Buffer.byteLength(p.summary)>4096)throw Error("invalid proposal");
 process.stdout.write(JSON.stringify({summary:p.summary,model,generatedTokens:v.eval_count,promptTokens:v.prompt_eval_count}));
 }
 catch(e){
- const codes={"bad configuration":"CONFIGURATION","bad mode":"MODE","model endpoint unavailable":"ENDPOINT","response too large":"RESPONSE_LIMIT","invalid model response":"RESPONSE_SCHEMA","invalid token accounting":"TOKEN_ACCOUNTING","invalid proposal":"PROPOSAL_SCHEMA"};
+ const codes={"bad configuration":"CONFIGURATION","bad mode":"MODE","model endpoint unavailable":"ENDPOINT","response too large":"RESPONSE_LIMIT","invalid model response":"RESPONSE_SCHEMA","invalid token accounting":"TOKEN_ACCOUNTING","invalid proposal":"PROPOSAL_SCHEMA","invalid API JSON":"API_JSON","invalid content JSON":"CONTENT_JSON","generation truncated":"GENERATION_LIMIT"};
  const code=Object.hasOwn(codes,e?.message)?codes[e.message]:e instanceof SyntaxError?"INVALID_JSON":e?.name==="TimeoutError"||e?.name==="AbortError"?"TIMEOUT":"WORKER_ERROR";
  process.stderr.write("G_WORKER_ERROR "+code+"\n");process.exitCode=1;
 }
