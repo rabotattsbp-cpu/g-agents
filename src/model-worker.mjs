@@ -2,8 +2,8 @@
 import {readFileSync} from "node:fs";
 try{
 const input=JSON.parse(readFileSync(0,"utf8"));
-const {port,role,task,maxTokens,contextTokens,timeoutMs,mode="proposal"}=input;
-const model="smollm2:135m";
+const {port,role,task,maxTokens,contextTokens,timeoutMs,mode="proposal",model="smollm2:135m"}=input;
+if(!["smollm2:135m","smollm2:360m","qwen2.5-coder:0.5b","qwen2.5-coder:1.5b"].includes(model))throw Error("bad configuration");
 const roles={Director:"Propose a short plan only.",Developer:"Propose a code change in words only. Do not claim to have edited files.",Inspector:"Describe what should be independently checked. Do not claim tests passed."};
 if(!Object.hasOwn(roles,role)||!Number.isInteger(port)||port<1||port>65535)throw Error("bad configuration");
 if(!["proposal","expression","review"].includes(mode)||(mode==="expression"&&role!=="Developer")||(mode==="review"&&role!=="Inspector"))throw Error("bad mode");
