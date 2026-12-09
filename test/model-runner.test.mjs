@@ -26,3 +26,5 @@ test("stop cancels child and blocks future steps",async t=>{const f=await fixtur
 test("stress: rejected roles and oversized prompts never send a request",async t=>{const f=await fixture(t);const r=createLocalModelRunner({port:f.port});for(let i=0;i<1000;i++)await assert.rejects(r.propose("unknown","fixture"));await assert.rejects(r.propose("Director","x".repeat(4097)));assert.equal(f.count(),0);assert.equal(r.status().attempted,0)});
 
 test("Developer expression uses dedicated prompt and shares model call budget",async t=>{const f=await fixture(t,"expression");const r=createLocalModelRunner({port:f.port,maxCalls:1});const p=await r.proposeExpression("sum a and b");assert.equal(p.kind,"untrusted-expression");assert.equal(p.role,"Developer");assert.equal(p.summary,"a+b");await assert.rejects(r.propose("Inspector","fixture"),/budget/);assert.equal(f.count(),1)});
+
+test("worker diagnostics expose only allowlisted failure codes",async t=>{const f=await fixture(t,"extra");const r=createLocalModelRunner({port:f.port,maxCalls:1});await assert.rejects(r.propose("Director","fixture"),/PROPOSAL_SCHEMA/);assert.equal(r.status().attempted,1)});
