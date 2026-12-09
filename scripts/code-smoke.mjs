@@ -1,0 +1,13 @@
+import assert from "node:assert/strict";
+import {createLocalModelRunner} from "../src/model-runner.mjs";
+import {createSandbox} from "../src/sandbox.mjs";
+import {runCodeExperiment} from "../src/code-pipeline.mjs";
+const runner=createLocalModelRunner({maxCalls:3,maxTokens:96,contextTokens:1024,timeoutMs:90000});
+const result=await runCodeExperiment({runner,sandbox:createSandbox()});
+console.log("LIVE_CODE_EXPRESSION "+JSON.stringify(result.expression));
+console.log("LIVE_CODE_EVIDENCE "+JSON.stringify(result.evidence));
+console.log("LIVE_CODE_STATE "+result.state);
+console.log("LIVE_CODE_BUDGET "+JSON.stringify(runner.status()));
+assert.equal(result.state,"EXPERIMENT_PASSED");
+assert.equal(result.evidence.matched,result.evidence.cases);
+assert.equal(runner.status().attempted,3);
