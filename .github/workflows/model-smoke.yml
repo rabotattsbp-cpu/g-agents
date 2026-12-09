@@ -15,24 +15,42 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Start bounded experimental model server
+      - name: Fetch pinned runtime and model in disposable download container
         shell: bash
         run: |
           set -euo pipefail
-          docker pull ollama/ollama:0.13.5
-          docker image inspect ollama/ollama:0.13.5 --format '{{json .RepoDigests}}'
-          image_id=$(docker image inspect ollama/ollama:0.13.5 --format '{{.Id}}')
-          docker run -d --pull=never --name g-model-lab --cpus=2 --memory=3g --pids-limit=256 --security-opt=no-new-privileges -p 127.0.0.1:11434:11434 -e OLLAMA_NO_CLOUD=1 -e OLLAMA_NUM_PARALLEL=1 -e OLLAMA_MAX_LOADED_MODELS=1 -e OLLAMA_MAX_QUEUE=1 "$image_id"
+          image=ollama/ollama@sha256:2c9595c555fd70a28363489ac03bd5bf9e7c5bdf2890373c3a830ffd7252ce6d
+          docker pull "$image"
+          docker volume create g-model-weights
+          docker run -d --pull=never --name g-model-fetch --cpus=2 --memory=3g --pids-limit=256 --cap-drop=ALL --security-opt=no-new-privileges -v g-model-weights:/root/.ollama -e OLLAMA_NO_CLOUD=1 "$image"
           for i in $(seq 1 30); do
-            if curl -fsS --max-time 2 http://127.0.0.1:11434/api/version; then break; fi
+            if docker exec g-model-fetch ollama list >/dev/null 2>&1; then break; fi
             sleep 2
           done
-          curl -fsS --max-time 3 http://127.0.0.1:11434/api/version
-          docker logs g-model-lab 2>&1 | grep -i 'cloud disabled.*true'
-          timeout 240 docker exec g-model-lab ollama pull smollm2:135m
-          docker exec g-model-lab ollama list | grep -E '^smollm2:135m[[:space:]]+9077fe9d2ae1'
-      - name: Run real model proposals for three roles
-        run: node scripts/model-smoke.mjs
-      - name: Destroy experimental server and model storage
+          timeout 240 docker exec g-model-fetch ollama pull smollm2:135m
+          docker exec g-model-fetch ollama list | grep -E '^smollm2:135m[[:space:]]+9077fe9d2ae1'
+          docker rm -f g-model-fetch
+      - name: Run real model in network-disabled container
+        shell: bash
+        run: |
+          set -euo pipefail
+          image=ollama/ollama@sha256:2c9595c555fd70a28363489ac03bd5bf9e7c5bdf2890373c3a830ffd7252ce6d
+          docker run -d --pull=never --name g-model-lab --network none --cpus=2 --memory=3g --pids-limit=256 --cap-drop=ALL --security-opt=no-new-privileges -v g-model-weights:/root/.ollama -e OLLAMA_NO_CLOUD=1 -e OLLAMA_NUM_PARALLEL=1 -e OLLAMA_MAX_LOADED_MODELS=1 -e OLLAMA_MAX_QUEUE=1 "$image"
+          test "$(docker inspect g-model-lab --format '{{.HostConfig.NetworkMode}}')" = none
+          pid=$(docker inspect g-model-lab --format '{{.State.Pid}}')
+          test "$pid" -gt 1
+          test "$(sudo -n nsenter -t "$pid" -n -- ip -o link show | wc -l)" -eq 1
+          test -z "$(sudo -n nsenter -t "$pid" -n -- ip route show)"
+          echo "MODEL_NETWORK_ISOLATION PASS: loopback only, no route"
+          for i in $(seq 1 30); do
+            if sudo -n nsenter -t "$pid" -n -- curl -fsS --max-time 2 http://127.0.0.1:11434/api/version; then break; fi
+            sleep 2
+          done
+          sudo -n nsenter -t "$pid" -n -- curl -fsS --max-time 3 http://127.0.0.1:11434/api/version
+          # Enter only the disposable network namespace, then drop privileges before running trusted JS.
+          sudo -n nsenter -t "$pid" -n --setgid "$(id -g)" --setuid "$(id -u)" -- "$(command -v node)" scripts/model-smoke.mjs
+      - name: Destroy experimental containers and weight volume
         if: always()
-        run: docker rm -fv g-model-lab || true
+        run: |
+          docker rm -fv g-model-lab g-model-fetch 2>/dev/null || true
+          docker volume rm g-model-weights 2>/dev/null || true
