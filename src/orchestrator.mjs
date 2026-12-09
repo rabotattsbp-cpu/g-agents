@@ -7,7 +7,7 @@ const sha=v=>typeof v==="string"&&SHA.test(v);
 const uniqueStrings=v=>Array.isArray(v)&&v.length>0&&v.length<=100&&v.every(string)&&new Set(v).size===v.length;
 // Portable exact paths only. Reject case aliases, Windows device names and sensitive metadata.
 const validPath=p=>{
- if(!string(p)||p.length>240||! /^[A-Za-z0-9._/-]+$/.test(p))return false;
+ if(!string(p)||p.length>240||/[^A-Za-z0-9._/-]/.test(p))return false;
  const parts=p.toLowerCase().split("/");
  if(parts.some(s=>!s||s==="."||s===".."||s.endsWith(".")||s===".git"||s.startsWith(".env")||/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/.test(s)))return false;
  return !parts.some((s,i)=>s===".github"&&(parts[i+1]==="workflows"||i===parts.length-1));
