@@ -2,6 +2,10 @@ name: G Agents adaptive runtime smoke
 on:
   pull_request:
     paths:
+      - 'src/orchestrator.mjs'
+      - 'src/journal.mjs'
+      - 'test/orchestrator.test.mjs'
+      - 'test/journal-regression.test.mjs'
       - 'src/role-runtime.mjs'
       - 'src/adaptive-experiment.mjs'
       - 'src/model-*.mjs'
@@ -39,7 +43,9 @@ jobs:
             sleep 2
           done
           timeout 240 docker exec g-model-fetch ollama pull qwen2.5-coder:1.5b
-          docker exec g-model-fetch ollama list | grep -E '^smollm2:135m[[:space:]]+d7372fd82851'
+          docker exec g-model-fetch ollama list | tee /tmp/g-model-list.txt
+          awk '$1=="qwen2.5-coder:1.5b" && $2=="d7372fd82851" {found=1} END{exit !found}' /tmp/g-model-list.txt
+          echo 'ADAPTIVE_MODEL_IDENTITY PASS'
           docker rm -f g-model-fetch
       - name: Run real model in network-disabled container
         shell: bash
@@ -65,3 +71,4 @@ jobs:
         run: |
           docker rm -fv g-model-lab g-model-fetch 2>/dev/null || true
           docker volume rm g-model-weights 2>/dev/null || true
+          test -z "$(docker ps -aq --filter name=g-code-)"
