@@ -9,12 +9,12 @@ async function fixture(t,mode="ok"){
   assert.equal(req.method,"POST");assert.equal(req.url,"/api/chat");
   let body="";for await(const b of req)body+=b;const v=JSON.parse(body);
   assert.equal(v.model,"smollm2:135m");assert.equal(v.stream,false);assert.equal(v.tools,undefined);assert.equal(v.keep_alive,0);assert.equal(v.options.num_predict,96);
-  if(mode==="expression")assert.ok(v.messages[0].content.includes("Generate only a JavaScript arithmetic expression"));
+  if(["expression","expression-invalid"].includes(mode)){assert.ok(v.messages[0].content.includes("Generate only a JavaScript arithmetic expression"));assert.equal(v.format.properties.summary.pattern,"^[ab0-9+*/%() -]{1,128}$");}
   if(mode==="hang")return;
   if(mode==="redirect"){res.writeHead(302,{Location:"http://example.invalid/"});res.end();return}
   if(mode==="large"){res.end("x".repeat(70000));return}
   res.setHeader("Content-Type","application/json");
-  res.end(JSON.stringify({model:v.model,done:true,message:{role:"assistant",content:mode==="invalid-json"?'{"summary":':JSON.stringify(mode==="extra"?{summary:"fixture",command:"run"}:{summary:mode==="expression"?"a+b":"fixture"}),...(mode==="tools"?{tool_calls:[{}]}:{})},done_reason:mode==="truncated"?"length":"stop",eval_count:mode==="tokens"?97:8,prompt_eval_count:40}));
+  res.end(JSON.stringify({model:v.model,done:true,message:{role:"assistant",content:mode==="invalid-json"?'{"summary":':JSON.stringify(mode==="extra"?{summary:"fixture",command:"run"}:{summary:mode==="expression"?"a+b":mode==="expression-invalid"?"return a+b;":"fixture"}),...(mode==="tools"?{tool_calls:[{}]}:{})},done_reason:mode==="truncated"?"length":"stop",eval_count:mode==="tokens"?97:8,prompt_eval_count:40}));
  });
  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));t.after(()=>{server.closeAllConnections();server.close()});
  return {port:server.address().port,count:()=>requests};
@@ -30,3 +30,5 @@ test("Developer expression uses dedicated prompt and shares model call budget",a
 test("worker diagnostics expose only allowlisted failure codes",async t=>{const f=await fixture(t,"extra");const r=createLocalModelRunner({port:f.port,maxCalls:1});await assert.rejects(r.propose("Director","fixture"),/PROPOSAL_SCHEMA/);assert.equal(r.status().attempted,1)});
 
 test("truncated output and invalid model JSON have distinct fail-closed codes",async t=>{for(const [mode,expected] of [["invalid-json","CONTENT_JSON"],["truncated","GENERATION_LIMIT"]]){const f=await fixture(t,mode);const r=createLocalModelRunner({port:f.port,maxCalls:1});await assert.rejects(r.propose("Director","fixture"),new RegExp(expected));assert.equal(r.status().generatedTokens,0)}});
+
+test("Developer rejects forbidden characters even if server ignores output schema",async t=>{const f=await fixture(t,"expression-invalid");const r=createLocalModelRunner({port:f.port,maxCalls:1});await assert.rejects(r.proposeExpression("fixture"),/EXPRESSION_CHARSET/);assert.equal(r.status().attempted,1)});
