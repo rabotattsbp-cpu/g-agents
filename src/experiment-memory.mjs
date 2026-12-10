@@ -76,3 +76,6 @@ export function openExperimentMemory(root,key){
  function recover(id){const {records}=read(id);return structuredClone({state:records.at(-1).type==="finish"?"HISTORICAL_COMPLETE":"BLOCKED_INCOMPLETE",identity:records[0].data,attempts:records.filter(x=>x.type==="attempt").map(x=>x.data),result:records.at(-1).type==="finish"?records.at(-1).data.state:null})}
  return Object.freeze({begin,recover})
 }
+
+// Shared historical schema validation; existing memory behavior is unchanged.
+export {cleanStart,cleanAttempt};
