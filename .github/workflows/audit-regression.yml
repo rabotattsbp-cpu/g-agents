@@ -1,0 +1,23 @@
+name: G Agents audit independent regressions
+on:
+  pull_request:
+    paths:
+      - 'src/orchestrator.mjs'
+      - 'src/journal.mjs'
+      - 'src/experience.mjs'
+      - 'src/knowledge-v2.mjs'
+      - 'src/engine-policy-v2.mjs'
+      - 'test/audit-regression.test.mjs'
+      - '.github/workflows/audit-regression.yml'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: node --version
+      - run: node --test test/audit-regression.test.mjs

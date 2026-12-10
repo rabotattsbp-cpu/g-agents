@@ -31,5 +31,7 @@ export function checkWarmPair({candidateSha,cold,warm}){
  need(cold.model===warm.model&&cold.pass===warm.pass&&cold.mode==="cold"&&warm.mode==="warm","unpaired evidence");
  const regressions=[...b].filter(([id,s])=>s==="PASS"&&w.get(id)!=="PASS").map(([id])=>id);
  const faster=warm.elapsedMs<cold.elapsedMs,withinMemory=warm.peakMiB<=4096;
- return Object.freeze({model:warm.model,pass:warm.pass,regressions:Object.freeze(regressions),faster,withinMemory,decision:regressions.length===0&&faster&&withinMemory?"REQUEST_INDEPENDENT_REVIEW":"RETAIN_COLD",verified:false,automaticPromotion:false,releaseAllowed:false});
+ const qualityFloor=roles.every(role=>[...w].some(([id,s])=>tasks[id]===role&&s==="PASS"));
+ const inferenceOK=[...b.values(),...w.values()].every(s=>s!=="MODEL_REJECTED");
+ return Object.freeze({model:warm.model,pass:warm.pass,regressions:Object.freeze(regressions),faster,withinMemory,qualityFloor,inferenceOK,decision:regressions.length===0&&faster&&withinMemory&&qualityFloor&&inferenceOK?"REQUEST_INDEPENDENT_REVIEW":"RETAIN_COLD",verified:false,automaticPromotion:false,releaseAllowed:false});
 }

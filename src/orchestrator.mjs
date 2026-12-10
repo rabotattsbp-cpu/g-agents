@@ -4,7 +4,8 @@ const risks=Object.freeze({small:2,medium:2,large:2,critical:3});
 const need=(ok,message)=>{if(!ok)throw new Error(message)};
 const string=(v)=>typeof v==="string"&&v.trim().length>0&&v.length<=2000;
 const sha=v=>typeof v==="string"&&SHA.test(v);
-const uniqueStrings=v=>Array.isArray(v)&&v.length>0&&v.length<=100&&v.every(string)&&new Set(v).size===v.length;
+const dense=(v,max)=>Array.isArray(v)&&v.length<=max&&Array.from({length:v.length},(_,i)=>Object.hasOwn(v,i)).every(Boolean);
+const uniqueStrings=v=>dense(v,100)&&v.length>0&&v.every(string)&&new Set(v).size===v.length;
 // Portable exact paths only. Reject case aliases, Windows device names and sensitive metadata.
 const validPath=p=>{
  if(!string(p)||p.length>240||/[^A-Za-z0-9._/-]/.test(p))return false;
@@ -40,7 +41,7 @@ export function createOrchestrator(){
    need(t.state==="REVIEW"&&input.headSha===t.headSha&&input.baseSha===t.baseSha,"stale review");
    need(["PASS","FAIL","BLOCKED"].includes(input.verdict),"invalid verdict");
    if(input.verdict==="PASS"){
-    need(Array.isArray(input.evidence)&&input.evidence.length<=1000,"missing evidence");
+    need(dense(input.evidence,1000),"missing evidence");
     const e=input.evidence;
     need(e.every(x=>x&&t.checks.includes(x.check)&&x.headSha===t.headSha&&x.result==="success"&&string(x.runId)),"invalid evidence");
     need(new Set(e.map(x=>JSON.stringify([x.check,x.runId]))).size===e.length,"duplicate evidence");
