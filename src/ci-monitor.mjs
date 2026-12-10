@@ -1,0 +1,55 @@
+// Experimental deterministic CI Monitor. No credentials, writes, execution or release authority.
+const SHA=/^[a-f0-9]{40}$/;
+const ID=/^[a-zA-Z0-9_-]{1,80}$/;
+const check=(v,m)=>{if(!v)throw Error(m)};
+const sha=v=>typeof v==="string"&&SHA.test(v);
+const pos=v=>Number.isSafeInteger(v)&&v>0;
+const risks=Object.freeze({critical:0,large:1,medium:2,small:3});
+const status=new Set(["queued","in_progress","completed","waiting","requested","pending"]);
+const terminal=new Set(["success","failure","cancelled","timed_out","action_required","neutral","skipped","stale","startup_failure"]);
+const names=v=>Array.isArray(v)&&v.length>0&&v.length<=40&&v.every(s=>typeof s==="string"&&s.trim().length>0&&s.length<=120)&&new Set(v).size===v.length;
+export function createCIMonitor({projects, maxRepairs=2, maxTasks=100}={}){
+ check(Array.isArray(projects)&&projects.length>0&&projects.length<=100&&projects.every(p=>typeof p==="string"&&/^g-[a-z0-9-]{1,70}$/.test(p))&&new Set(projects).size===projects.length,"invalid project policy");
+ check(Number.isSafeInteger(maxRepairs)&&maxRepairs>=0&&maxRepairs<=3&&pos(maxTasks)&&maxTasks<=100,"invalid limits");
+ const allowed=new Set(projects);
+ function decide(t,obs){
+  check(t&&typeof t.id==="string"&&ID.test(t.id)&&allowed.has(t.project)&&sha(t.headSha)&&sha(t.baseSha)&&sha(t.registrySha)&&t.headSha!==t.baseSha&&Object.hasOwn(risks,t.risk)&&names(t.requiredJobs)&&Number.isSafeInteger(t.repairs)&&t.repairs>=0&&t.repairs<=maxRepairs,"invalid approved task");
+  const result=(action,reason,extra={})=>Object.freeze({role:"CI Monitor",kind:"untrusted-action-proposal",taskId:t.id,project:t.project,headSha:t.headSha,baseSha:t.baseSha,registrySha:t.registrySha,action,reason,...extra});
+  // Evidence must be independently retrieved by a host; input is never authentication.
+  if(!obs||obs.project!==t.project||obs.headSha!==t.headSha||obs.baseSha!==t.baseSha||obs.registrySha!==t.registrySha)return result("BLOCKED","missing or stale binding");
+  if(!Array.isArray(obs.runs)||obs.runs.length===0||obs.runs.length>40)return result("BLOCKED","missing or incomplete runs");
+  const ids=new Set(),jobs=new Map();
+  for(const run of obs.runs){
+   if(!run||!pos(run.id)||ids.has(run.id)||run.headSha!==t.headSha||run.baseSha!==t.baseSha||!status.has(run.status)||!Array.isArray(run.jobs)||run.jobs.length>100)return result("BLOCKED","invalid run evidence");
+   ids.add(run.id);
+   if(run.status!=="completed"){
+    if(run.conclusion!=null)return result("BLOCKED","contradictory active run");
+    continue;
+   }
+   if(!terminal.has(run.conclusion)||run.jobs.length===0)return result("BLOCKED","invalid terminal run");
+   for(const j of run.jobs){
+    if(!j||typeof j.name!=="string"||j.name.length>120||j.status!=="completed"||!terminal.has(j.conclusion)||jobs.has(j.name))return result("BLOCKED","invalid or ambiguous job evidence");
+    jobs.set(j.name,{conclusion:j.conclusion,runId:run.id,runConclusion:run.conclusion});
+   }
+  }
+  if(obs.runs.some(r=>r.status!=="completed"))return result("WAIT","active CI; do not duplicate");
+  if(t.requiredJobs.some(n=>!jobs.has(n)))return result("BLOCKED","required job missing");
+  const required=t.requiredJobs.map(n=>[n,jobs.get(n)]);
+  const failed=required.filter(([,j])=>["failure","timed_out"].includes(j.conclusion));
+  if(failed.length){
+   // A failed job is not a verified code defect. Delegate diagnosis, never blindly retry.
+   if(t.repairs>=maxRepairs)return result("BLOCKED","repair budget exhausted");
+   return result("DIAGNOSE","required job failed; Developer must confirm cause", {failedJobs:Object.freeze(failed.map(([name,j])=>Object.freeze({name,runId:j.runId})))});
+  }
+  if(required.some(([,j])=>j.conclusion!=="success"||j.runConclusion!=="success")||obs.runs.some(r=>r.conclusion!=="success"))return result("BLOCKED","non-success terminal evidence");
+  return result("INSPECT","candidate CI success; independent Inspector required");
+ }
+ function queue(entries){
+  check(Array.isArray(entries)&&entries.length<=maxTasks,"queue exceeds budget");
+  const seen=new Set();
+  const result=entries.map(e=>{check(e&&e.task&&!seen.has(e.task.id),"duplicate task");const proposal=decide(e.task,e.observation);seen.add(e.task.id);return {proposal,risk:risks[e.task.risk]}});
+  const order={DIAGNOSE:0,INSPECT:1,BLOCKED:2,WAIT:3};
+  return Object.freeze(result.sort((a,b)=>a.risk-b.risk||order[a.proposal.action]-order[b.proposal.action]||(a.proposal.taskId<b.proposal.taskId?-1:a.proposal.taskId>b.proposal.taskId?1:0)).map(x=>x.proposal));
+ }
+ return Object.freeze({decide,queue});
+}
