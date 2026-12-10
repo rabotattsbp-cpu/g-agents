@@ -3,7 +3,7 @@ const roles=Object.freeze(["Director","Developer","Inspector"]);
 const stages=Object.freeze([...roles,"BaselineSandbox","ReviewSandbox","ReplaySandbox"]);
 const idOK=x=>typeof x==="string"&&x.length>=1&&x.length<=80&&!/[^a-zA-Z0-9_-]/.test(x);
 export function retrieveExperience({memory,sessionIds,candidateSha,models}){
- if(!memory||typeof memory.recover!=="function"||!Array.isArray(sessionIds)||sessionIds.length>8||!sessionIds.every(idOK)||new Set(sessionIds).size!==sessionIds.length||typeof candidateSha!=="string"||candidateSha.length!==40||/[^a-f0-9]/.test(candidateSha)||!models||!roles.every(r=>typeof models[r]==="string"))throw Error("invalid experience query");
+ if(!memory||typeof memory.recover!=="function"||!Array.isArray(sessionIds)||sessionIds.length>8||!Array.from({length:sessionIds.length},(_,i)=>Object.hasOwn(sessionIds,i)).every(Boolean)||!sessionIds.every(idOK)||new Set(sessionIds).size!==sessionIds.length||typeof candidateSha!=="string"||candidateSha.length!==40||/[^a-f0-9]/.test(candidateSha)||!models||!roles.every(r=>typeof models[r]==="string"))throw Error("invalid experience query");
  let completed=0,firstPass=0,repaired=0,failed=0,blocked=0,excluded=0;
  const stageCounts=Object.fromEntries(stages.map(s=>[s,0]));
  for(const id of sessionIds){

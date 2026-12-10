@@ -3,6 +3,7 @@ import {join,isAbsolute} from "node:path";
 import {randomUUID,createHash} from "node:crypto";
 import {createOrchestrator} from "./orchestrator.mjs";
 const MAX=4*1024*1024,MAX_EVENTS=10000;
+const dense=(v,max)=>Array.isArray(v)&&v.length<=max&&Array.from({length:v.length},(_,i)=>Object.hasOwn(v,i)).every(Boolean);
 const fields={
  "Director:plan":["id","project","baseSha","registrySha","goal","paths","risk","checks"],
  "Developer:start":["id","baseSha"],
@@ -16,12 +17,12 @@ function normalize(role,action,input){
  const out={};
  for(const k of fields[key])if(Object.hasOwn(input,k)){
   if(k==="evidence"){
-   if(!Array.isArray(input[k])||input[k].length>1000)throw Error("invalid evidence");
+   if(!dense(input[k],1000))throw Error("invalid evidence");
    out[k]=input[k].map(e=>{if(!e||typeof e!=="object")throw Error("invalid evidence");return Object.fromEntries(["check","headSha","result","runId"].map(p=>{if(typeof e[p]!=="string"||e[p].length>2000)throw Error("invalid evidence field");return [p,e[p]]}))});
    }else{
    const v=input[k];
    if(["paths","checks","changedPaths"].includes(k)){
-    if(!Array.isArray(v)||v.length>100||!v.every(x=>typeof x==="string"&&x.length<=2000))throw Error("invalid list");
+    if(!dense(v,100)||!v.every(x=>typeof x==="string"&&x.length<=2000))throw Error("invalid list");
    }else if(["independent","compatibility","stress"].includes(k)){
     if(typeof v!=="boolean")throw Error("invalid flag");
    }else if(k==="pr"){

@@ -98,14 +98,21 @@ export function createKnowledgeV2({memory}){
  need(memory&&typeof memory.knowledgeCases==="function","trusted memory required");
  async function search(input,{encoder}={}){
   const q=query(input),snapshot=memory.knowledgeCases({candidateSha:q.candidateSha,models:q.models}),cases=caseData(snapshot);
+  const revision=snapshot.revision,embeddingRevision=encoder?encoder.revision:null,encoderModel=encoder?encoder.model:null;
   const lex=lexical(cases,q.tokens),sem=encoder?await neuralRank(cases,q,encoder):conceptRank(cases,q.tokens);
+  if(encoder){
+   // A concurrent import/restore or a changed encoder invalidates the search.
+   // Compare the actual scoped cases as well as the revision (revision alone can repeat).
+   const fresh=memory.knowledgeCases({candidateSha:q.candidateSha,models:q.models});
+   need(fresh.revision===revision&&JSON.stringify(caseData(fresh))===JSON.stringify(cases)&&encoder.revision===embeddingRevision&&encoder.model===encoderModel,"stale knowledge search");
+  }
   // For the controlled concept mode, explicit category constraints also apply
   // to the lexical branch, so broad terms cannot bypass category filtering.
   const constrained=q.tokens.some(t=>dictionary.has(t)&&dictionary.get(t)>0);
   const allowed=new Set(sem);
   const lexicalRank=!encoder&&constrained?lex.filter(id=>allowed.has(id)):lex;
   const ranked=fuse(lexicalRank,sem).slice(0,q.limit),byId=new Map(cases.map(c=>[c.id,c]));
-  return freeze({revision:snapshot.revision,mode:encoder?"HYBRID_E5_ADAPTER":"HYBRID_CONCEPT",embeddingRevision:encoder?encoder.revision:null,results:ranked.map(x=>({...x,kind:byId.get(x.id).kind,stage:byId.get(x.id).stage})),authority:false,verified:false});
+  return freeze({revision,mode:encoder?"HYBRID_E5_ADAPTER":"HYBRID_CONCEPT",embeddingRevision,results:ranked.map(x=>({...x,kind:byId.get(x.id).kind,stage:byId.get(x.id).stage})),authority:false,verified:false});
  }
  return Object.freeze({search});
 }
