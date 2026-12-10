@@ -25,11 +25,13 @@ jobs:
     env:
       G_PASS: ${{ matrix.pass }}
       G_CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
-      G_REGISTRY_SHA: 34a9abbd8ee66f66ff3e3ff3f8aa4797efd95fb5
+      G_REGISTRY_SHA: c7608d35453b1b5163ff1f7d2a808d584418d9f5
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - run: test "$(git rev-parse HEAD)" = "$G_CANDIDATE_SHA"
       - run: bash scripts/learning-v22-smoke.sh
       - name: Remove disposable containers
         if: always()
