@@ -42,7 +42,7 @@ test("FTS filters current candidate/model, error stage and limit; no stale histo
 });
 test("encrypted backup and restore, wrong key and corruption rejected, no overwrite",t=>{
  const old=fixture(t),{m}=store(t),dest=store(t);m.importHistory({source:old,id:"repair"});const backup=m.exportBackup();
- assert.throws(()=>dest.m.restoreBackup("A"+backup.slice(1)),/authentication|invalid/);
+ assert.throws(()=>dest.m.restoreBackup((backup[0]==="A"?"B":"A")+backup.slice(1)),/authentication|invalid/);
  assert.equal(dest.m.status().revision,0);assert.equal(dest.m.restoreBackup(backup).revision,1);
  assert.deepEqual(dest.m.recover("repair"),m.recover("repair"));assert.throws(()=>dest.m.restoreBackup(backup),/empty/);
  assert.throws(()=>openMemoryV2({root:dest.p,key:Buffer.alloc(32,14)}),/authentication/);
