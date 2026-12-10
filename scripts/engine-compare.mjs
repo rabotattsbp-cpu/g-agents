@@ -1,0 +1,17 @@
+import assert from "node:assert/strict";
+import {createTrialModelRunner} from "../src/trial-runner.mjs";
+import {createSandbox} from "../src/sandbox.mjs";
+import {runRoleBenchmark} from "../src/role-benchmark.mjs";
+import {performance} from "node:perf_hooks";
+import {writeFileSync} from "node:fs";
+const [model,passText,manifest,output]=process.argv.slice(2),pass=Number(passText);
+const candidateSha=process.env.G_CANDIDATE_SHA;
+assert.ok([1,2,3].includes(pass));
+assert.match(candidateSha,/^[a-f0-9]{40}$/);assert.match(manifest,/^[a-f0-9]{64}$/);
+assert.ok(model==="qwen2.5-coder:1.5b"?manifest.startsWith("d7372fd82851"):model==="qwen3:4b-instruct"&&manifest.startsWith("0edcdef34593"));
+const runner=createTrialModelRunner({model,maxCalls:9,maxTokens:256,contextTokens:1024,timeoutMs:90000});
+const start=performance.now();
+const result=await runRoleBenchmark({runner,sandbox:createSandbox(),onResult:row=>console.log("ENGINE_TASK "+JSON.stringify({model,pass,...row}))});
+assert.equal(result.budget.attempted,9);assert.equal(result.rows.length,9);
+const row={candidateSha,model,manifest,pass,roles:Object.fromEntries(Object.entries(result.roles).map(([k,v])=>[k,v.solved])),elapsedMs:Math.max(1,Math.round(performance.now()-start)),requests:result.budget.attempted,generatedTokens:result.budget.generatedTokens,promptTokens:result.budget.promptTokens};
+writeFileSync(output,JSON.stringify(row),{flag:"wx",mode:0o600});
