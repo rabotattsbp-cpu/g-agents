@@ -1,0 +1,53 @@
+name: G Agents real E5 CPU relevance
+on:
+  pull_request:
+    paths:
+      - 'src/e5-*'
+      - 'src/knowledge-v2.mjs'
+      - 'src/memory-v2.mjs'
+      - 'scripts/e5-relevance.mjs'
+      - '.github/workflows/e5-relevance.yml'
+permissions:
+  contents: read
+jobs:
+  local-e5:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        pass: [1, 2, 3]
+    env:
+      G_PASS: ${{ matrix.pass }}
+      G_CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch fixed public artifacts and wheels (no task data)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -m 700 "$RUNNER_TEMP/g-e5"
+          python3 -m venv "$RUNNER_TEMP/g-e5/venv"
+          "$RUNNER_TEMP/g-e5/venv/bin/python" -m pip install --only-binary=:all: --disable-pip-version-check onnxruntime==1.20.1 tokenizers==0.21.0 numpy==1.26.4
+          "$RUNNER_TEMP/g-e5/venv/bin/python" -m pip freeze
+          base=https://huggingface.co/intfloat/multilingual-e5-small/resolve/fd1525a9fd15316a2d503bf26ab031a61d056e98/onnx
+          curl --fail --location --proto '=https' --max-time 300 --max-filesize 500000000 "$base/model.onnx" -o "$RUNNER_TEMP/g-e5/model.onnx"
+          curl --fail --location --proto '=https' --max-time 120 --max-filesize 20000000 "$base/tokenizer.json" -o "$RUNNER_TEMP/g-e5/tokenizer.json"
+          cd "$RUNNER_TEMP/g-e5"
+          printf '%s  %s\n' ca456c06b3a9505ddfd9131408916dd79290368331e7d76bb621f1cba6bc8665 model.onnx 0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39 tokenizer.json | sha256sum -c -
+      - name: Run E5 and Knowledge in isolated network namespace
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo -n unshare --net -- bash -c '
+            set -euo pipefail
+            test "$(ip -o link show | wc -l)" -eq 1
+            test -z "$(ip route show)"
+            echo E5_NETWORK_ISOLATION_PASS
+            exec setpriv --reuid "$1" --regid "$2" --init-groups -- env -i PATH=/usr/bin:/bin LANG=C.UTF-8 G_PASS="$3" G_CANDIDATE_SHA="$4" G_E5_ROOT="$5" G_E5_PYTHON="$5/venv/bin/python" "$6" scripts/e5-relevance.mjs
+          ' bash "$(id -u)" "$(id -g)" "$G_PASS" "$G_CANDIDATE_SHA" "$RUNNER_TEMP/g-e5" "$(command -v node)"
+      - name: Remove disposable weights
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/g-e5"
