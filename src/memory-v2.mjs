@@ -120,11 +120,20 @@ export function openMemoryV2({root,key,create=false}){
   const experience=retrieveExperience({memory:{recover:id=>records.get(id)},sessionIds,candidateSha:q.candidateSha,models:q.models});
   return freeze({sessionIds,experience,revision:v.revision,authority:false,verified:false});
  }
+ // Single authenticated snapshot, filtered before any retrieval or ranking.
+ function knowledgeCases({candidateSha,models}){
+  const q=cleanQuery({candidateSha,models,terms:["addition"],limit:8}),v=read();
+  const cases=v.records.filter(r=>r.history.identity.candidateSha===q.candidateSha&&roles.every(role=>r.history.identity.models[role]===q.models[role])).map(r=>({
+   id:r.id,kind:r.history.result==="EXPERIMENT_PASSED"?(r.history.attempts.length===1?"firstpass":"repaired"):r.history.result==="BLOCKED"?"blocked":"failed",
+   stage:r.history.result==="BLOCKED"?r.history.attempts.at(-1).stage:null
+  }));
+  return freeze({revision:v.revision,cases,authority:false});
+ }
  function exportBackup(){guard();verifySchema();const payload=raw();unseal(payload);return payload}
  function restoreBackup(payload){
   const restored=unseal(payload);
   return transact(v=>{need(v.revision===0,"restore requires empty memory");write(restored);return freeze({revision:restored.revision,authority:false})});
  }
  function close(){if(!closed){db.close();closed=true;secret.fill(0)}}
- return Object.freeze({importHistory,recover,search,exportBackup,restoreBackup,close,status:()=>freeze({revision:read().revision,capacity:MAX,authority:false})});
+ return Object.freeze({importHistory,recover,search,knowledgeCases,exportBackup,restoreBackup,close,status:()=>freeze({revision:read().revision,capacity:MAX,authority:false})});
 }
