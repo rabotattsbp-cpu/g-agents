@@ -1,0 +1,80 @@
+[
+  {
+    "candidateSha": "5f0d524cfa6d4ea4e22cc29e8d4ae73aac45c012",
+    "manifest": "d7372fd828518a4d38b1eb196c673c31a85f2ed302b3d1e406c4c2d1b64a0668",
+    "model": "qwen2.5-coder:1.5b",
+    "pass": 1,
+    "direct": 0,
+    "guided": 0,
+    "combined": 0,
+    "total": 3,
+    "requests": 9,
+    "elapsedMs": 35106,
+    "authority": false
+  },
+  {
+    "candidateSha": "5f0d524cfa6d4ea4e22cc29e8d4ae73aac45c012",
+    "manifest": "0edcdef34593eac1aa2be9c7d06c432dcf81945adca5eca2f27662c18f168ba0",
+    "model": "qwen3:4b-instruct",
+    "pass": 1,
+    "direct": 3,
+    "guided": 3,
+    "combined": 3,
+    "total": 3,
+    "requests": 9,
+    "elapsedMs": 75801,
+    "authority": false
+  },
+  {
+    "candidateSha": "5f0d524cfa6d4ea4e22cc29e8d4ae73aac45c012",
+    "manifest": "0edcdef34593eac1aa2be9c7d06c432dcf81945adca5eca2f27662c18f168ba0",
+    "model": "qwen3:4b-instruct",
+    "pass": 2,
+    "direct": 3,
+    "guided": 3,
+    "combined": 3,
+    "total": 3,
+    "requests": 9,
+    "elapsedMs": 76359,
+    "authority": false
+  },
+  {
+    "candidateSha": "5f0d524cfa6d4ea4e22cc29e8d4ae73aac45c012",
+    "manifest": "d7372fd828518a4d38b1eb196c673c31a85f2ed302b3d1e406c4c2d1b64a0668",
+    "model": "qwen2.5-coder:1.5b",
+    "pass": 2,
+    "direct": 0,
+    "guided": 0,
+    "combined": 0,
+    "total": 3,
+    "requests": 9,
+    "elapsedMs": 34717,
+    "authority": false
+  },
+  {
+    "candidateSha": "5f0d524cfa6d4ea4e22cc29e8d4ae73aac45c012",
+    "manifest": "d7372fd828518a4d38b1eb196c673c31a85f2ed302b3d1e406c4c2d1b64a0668",
+    "model": "qwen2.5-coder:1.5b",
+    "pass": 3,
+    "direct": 0,
+    "guided": 0,
+    "combined": 0,
+    "total": 3,
+    "requests": 9,
+    "elapsedMs": 35832,
+    "authority": false
+  },
+  {
+    "candidateSha": "5f0d524cfa6d4ea4e22cc29e8d4ae73aac45c012",
+    "manifest": "0edcdef34593eac1aa2be9c7d06c432dcf81945adca5eca2f27662c18f168ba0",
+    "model": "qwen3:4b-instruct",
+    "pass": 3,
+    "direct": 3,
+    "guided": 3,
+    "combined": 3,
+    "total": 3,
+    "requests": 9,
+    "elapsedMs": 79643,
+    "authority": false
+  }
+]
