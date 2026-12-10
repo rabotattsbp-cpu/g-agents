@@ -24,5 +24,11 @@ try{
  const result=await runExperienceBenchmark({experience,pass,createRunner:()=>createLocalModelRunner({model,maxCalls:10,maxTokens:256,contextTokens:1024,timeoutMs:90000}),createSandbox,onResult:row=>console.log("AB_TASK "+JSON.stringify({pass,...row}))});
  console.log("AB_RESULT "+JSON.stringify({model,...result}));
  assert.equal(result.with.budget.attempted,10);assert.equal(result.without.budget.attempted,10);
+ // Public numeric evidence; no raw model output or private data. Emit only after all existing assertions.
+ const score=result.with.roles;
+ for(const role of ["Director","Developer","Inspector"]){assert.equal(score[role].total,3);assert.ok(Number.isInteger(score[role].solved)&&score[role].solved>=0&&score[role].solved<=3)}
+ assert.ok(/^[a-f0-9]{40}$/.test(candidateSha));assert.ok(["PASS","INCORRECT","MODEL_REJECTED","GRAMMAR_REJECTED"].includes(result.with.repair.status));
+ const evidence={schema:1,sha:candidateSha,pass,model,director:score.Director.solved,developer:score.Developer.solved+Number(result.with.repair.status==="PASS"),inspector:score.Inspector.solved};
+ console.log("::notice file=scripts/experience-benchmark.mjs,line=1,title=G_METRICS_V1::"+JSON.stringify(evidence));
  // A measured wrong model answer is a valid observation, never a release pass.
 }finally{rmSync(root,{recursive:true,force:true})}
