@@ -1,0 +1,18 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {runExperienceBenchmark} from "../src/experience-benchmark.mjs";
+import {normalizeExpression} from "../src/code-pipeline.mjs";
+const experience={completed:1,firstPass:0,repaired:1,failed:0,blocked:0,excluded:0,stageCounts:{Director:0,Developer:0,Inspector:0,BaselineSandbox:0,ReviewSandbox:0,ReplaySandbox:0}};
+const formulas=["3*a+2*b-5","(a+b)*(a-b)","a*a-2*b*b+1","(a-b)*(a-b)"];
+const refs=[(a,b)=>3*a+2*b-5,(a,b)=>(a+b)*(a-b),(a,b)=>a*a-2*b*b+1,(a,b)=>(a-b)*(a-b),(a,b)=>a*a-b*b];
+const canonical=[...formulas,"a*a-b*b"].map(normalizeExpression);
+function fixture({rejectRepair=false,infra=false}={}){
+ const calls=[],runners=[],sandboxes=[];
+ function createRunner(){let n=0,c=0;const i=runners.length;const runner={async propose(role,task){calls.push({i,role,task});return {role,kind:"untrusted-proposal",summary:["B","C","A","A","B","C"][n++]}},async proposeExpression(task){calls.push({i,role:"Developer",task});n++;const j=c++;if(rejectRepair&&j===3)throw Error("fixture rejected");return {role:"Developer",kind:"untrusted-expression",summary:formulas[j]}},status(){return {attempted:n,generatedTokens:n*8,promptTokens:n*20}},stop(){}};runners.push(runner);return runner}
+ function createSandbox(){const sandbox={async run(code,limits){if(infra)throw Error("sandbox infrastructure failure");assert.deepEqual(limits,{timeoutMs:10000,outputBytes:1024});const pairs=JSON.parse(code.slice("const pairs=".length,code.indexOf(";const f=")));const expression=code.slice(code.indexOf(";const f=(a,b)=>(")+ ";const f=(a,b)=>(".length,code.indexOf(");console.log"));const j=canonical.indexOf(expression);assert.ok(j>=0,expression);return {ok:true,exitCode:0,reason:null,stderr:"",stdout:JSON.stringify(pairs.map(([a,b])=>refs[j](a,b)))}}};sandboxes.push(sandbox);return sandbox}
+ return {experience,createRunner,createSandbox,calls,runners,sandboxes};
+}
+test("paired comparison uses same tasks, fresh adapters and exact budgets",async()=>{const f=fixture(),r=await runExperienceBenchmark({...f,pass:1});assert.deepEqual(r.order,["without","with"]);assert.equal(f.runners.length,2);assert.equal(f.sandboxes.length,2);assert.equal(r.with.budget.attempted,10);assert.equal(r.without.budget.attempted,10);assert.deepEqual(r.delta,{Director:0,Developer:0,Inspector:0});assert.equal(r.with.repair.matched,12);assert.equal(r.without.repair.matched,12);assert.equal(r.repairDelta,0);assert.equal(r.with.repair.seedMatched,r.without.repair.seedMatched);assert.ok(f.calls.filter(x=>x.i===0).every(x=>!x.task.includes("Historical observations")));assert.ok(f.calls.filter(x=>x.i===1).every(x=>x.task.includes('"repaired":1')));for(let i=0;i<10;i++)assert.equal(f.calls[i+10].task.split(" Historical observations")[0],f.calls[i].task)});
+test("counterbalanced order and rejected correction are measured, not hidden",async()=>{const f=fixture({rejectRepair:true}),r=await runExperienceBenchmark({...f,pass:2});assert.deepEqual(r.order,["with","without"]);assert.equal(r.with.repair.status,"MODEL_REJECTED");assert.equal(r.without.repair.matched,0);assert.equal(r.with.budget.attempted,10);assert.equal(r.repairDelta,0)});
+test("sandbox infrastructure error aborts benchmark instead of scoring a model",async()=>{await assert.rejects(runExperienceBenchmark({...fixture({infra:true}),pass:1}),/infrastructure/)});
+test("shared or pre-used runners and invalid pass rejected",async()=>{const f=fixture(),runner=f.createRunner();await assert.rejects(runExperienceBenchmark({...f,createRunner:()=>runner,pass:1}),/fresh independent/);await assert.rejects(runExperienceBenchmark({...f,pass:0}),/configuration/)});
