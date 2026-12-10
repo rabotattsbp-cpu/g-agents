@@ -1,0 +1,18 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {runReasoningExperiment} from "../src/reasoning-engine.mjs";
+import {normalizeExpression} from "../src/code-pipeline.mjs";
+const bad="a*a-b*b",good="(a-b)*(a-b)",canon=[bad,good].map(normalizeExpression);
+function fixture({proposals=[bad,good],badReview=false,infra=false,wrongReview=false,stop=false}={}){
+ let n=0,runs=0,stopped=false,expr=0;const prompts=[];
+ const runner={status:()=>({attempted:n,remaining:4-n,stopped}),async propose(role,task){n++;prompts.push(task);return {role,kind:"untrusted-proposal",summary:"derive then verify"}},async proposeExpression(task){n++;prompts.push(task);if(stop)stopped=true;return {role:"Developer",kind:"untrusted-expression",summary:proposals[expr++]}},async proposeReview(task){n++;prompts.push(task);return {role:"Inspector",kind:"untrusted-review-case",summary:badReview?"release":"-8,3"}}};
+ const sandbox={async run(code,limits){runs++;if(infra)throw Error("sandbox infrastructure failure");assert.deepEqual(limits,{timeoutMs:10000,outputBytes:1024});const pairs=JSON.parse(code.slice("const pairs=".length,code.indexOf(";const f=")));const expression=code.slice(code.indexOf(";const f=(a,b)=>(")+";const f=(a,b)=>(".length,code.indexOf(");console.log"));const j=canon.indexOf(expression);assert.ok(j>=0);return {ok:true,reason:null,exitCode:0,stderr:"",stdout:JSON.stringify(pairs.map(([a,b])=>(j===0?a*a-b*b:(a-b)*(a-b))+(wrongReview&&pairs.length===4?1:0)))}}};
+ return {taskId:"square-difference",runner,sandbox,prompts,runs:()=>runs}
+}
+test("verified alternative succeeds where first solution fails",async()=>{const f=fixture(),r=await runReasoningExperiment(f);assert.equal(r.state,"EXPERIMENT_PASSED");assert.equal(r.selected,2);assert.equal(r.baselinePassed,false);assert.equal(r.rows[1].baseline.matched,28);assert.equal(r.rows[1].review.matched,4);assert.equal(r.budget.attempted,4);assert.equal(f.runs(),4);assert.ok(!f.prompts[2].includes(bad));assert.ok(!f.prompts[3].includes("-8,3"));assert.ok(!f.prompts[3].includes("1234"))});
+test("no candidate passes without all independent checks",async()=>{const r=await runReasoningExperiment(fixture({proposals:[good,good],wrongReview:true}));assert.equal(r.state,"RETURN_TO_CHAT_SUPERVISOR");assert.equal(r.selected,null);assert.equal(r.rows[0].baseline.passed,true);assert.equal(r.rows[0].review.passed,false)});
+test("both incorrect candidates escalate instead of retrying",async()=>{const r=await runReasoningExperiment(fixture({proposals:[bad,bad]}));assert.equal(r.selected,null);assert.equal(r.budget.remaining,0)});
+test("unsafe alternative never executed",async()=>{const f=fixture({proposals:["process.exit()",good]}),r=await runReasoningExperiment(f);assert.equal(r.rows[0].status,"GRAMMAR_REJECTED");assert.equal(r.selected,2);assert.equal(f.runs(),2)});
+test("invalid inspector blocks after baseline",async()=>{const f=fixture({badReview:true}),r=await runReasoningExperiment(f);assert.equal(r.state,"BLOCKED");assert.equal(r.stage,"INSPECTOR");assert.equal(r.selected,null);assert.equal(f.runs(),2)});
+test("infrastructure failure aborts and cancellation blocks",async()=>{await assert.rejects(runReasoningExperiment(fixture({infra:true})),/infrastructure/);const f=fixture({stop:true}),r=await runReasoningExperiment(f);assert.equal(r.state,"BLOCKED");assert.equal(f.runs(),0)});
+test("stress: 1000 invalid task requests never run model or code",async()=>{const f=fixture();for(let i=0;i<1000;i++)await assert.rejects(runReasoningExperiment({...f,taskId:"release"+i}));assert.equal(f.runner.status().attempted,0);assert.equal(f.runs(),0)});

@@ -1,0 +1,32 @@
+name: G Agents sandbox verification
+on:
+  pull_request:
+    paths:
+      - 'src/sandbox*.mjs'
+      - 'test/sandbox*.mjs'
+      - 'scripts/sandbox-smoke.mjs'
+      - '.github/workflows/sandbox.yml'
+permissions:
+  contents: read
+jobs:
+  sandbox:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        pass: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Provision experimental runtime
+        run: |
+          docker pull node@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
+          docker image inspect node@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb --format '{{json .RepoDigests}}'
+      - name: Run real sandbox boundary and stress checks
+        run: node scripts/sandbox-smoke.mjs
+      - name: Confirm no experimental containers remain
+        if: always()
+        run: |
+          set -euo pipefail
+          test -z "$(docker ps -aq --filter name=g-code-)"
