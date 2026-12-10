@@ -13,3 +13,30 @@ test("stale, missing, ambiguous and non-success evidence fail closed",()=>{for(c
 test("queue prioritizes risk and rejects duplicate task IDs",()=>{const entries=[{task:{...task,id:"low",risk:"small"},observation:observation()},{task,observation:observation()}];assert.deepEqual(monitor.queue(entries).map(p=>p.taskId),["t1","low"]);assert.throws(()=>monitor.queue([entries[1],entries[1]]));});
 test("unapproved tasks, invalid SHA, limits and unknown risk rejected",()=>{for(const patch of [{project:"g-unknown"},{headSha:"x"},{risk:"unknown"},{repairs:3},{requiredJobs:[]}])assert.throws(()=>monitor.decide({...task,...patch},observation()));assert.throws(()=>createCIMonitor({projects:["g-alarm"],maxRepairs:4}));});
 test("stress: 100 bounded tasks and 1000 stale observations never authorize actions",()=>{const entries=Array.from({length:100},(_,i)=>({task:{...task,id:"task-"+i},observation:observation()}));assert.equal(monitor.queue(entries).length,100);assert.throws(()=>monitor.queue([...entries,entries[0]]));for(let i=0;i<1000;i++)assert.equal(monitor.decide(task,{...observation(),baseSha:i.toString(16).padStart(40,"0")}).action,"BLOCKED");});
+
+test("sparse arrays cannot omit required jobs or bypass queue validation",()=>{
+ const hole=Array(1);
+ assert.throws(()=>monitor.decide({...task,requiredJobs:hole},observation()));
+ assert.throws(()=>createCIMonitor({projects:hole}));
+ assert.throws(()=>monitor.queue(hole));
+ assert.equal(monitor.decide(task,observation(hole)).action,"BLOCKED");
+ assert.equal(monitor.decide(task,observation([run(1,hole)])).action,"BLOCKED");
+});
+test("successful run with contradictory failed jobs cannot request inspection",()=>{
+ for(const conclusion of ["failure","cancelled","timed_out","action_required","stale","startup_failure"]){
+  const o=observation([run(1,[job("core"),job("simulator"),job("extra",conclusion)])]);
+  assert.equal(monitor.decide(task,o).action,"BLOCKED");
+ }
+});
+test("active run validates partial job evidence before waiting",()=>{
+ const active=jobs=>({...run(2,jobs),status:"in_progress",conclusion:null});
+ const partial={name:"core",status:"in_progress",conclusion:null};
+ assert.equal(monitor.decide(task,observation([active([partial])])).action,"WAIT");
+ for(const jobs of [[null],[{...partial,conclusion:"success"}],[partial,partial],[{...partial,name:" "}],[{...partial,status:"unknown"}],[{...partial,status:"completed",conclusion:null}]]){
+  assert.equal(monitor.decide(task,observation([active(jobs)])).action,"BLOCKED");
+ }
+});
+test("blank and whitespace padded job identities rejected",()=>{
+ for(const n of [""," "," core","core "])assert.throws(()=>monitor.decide({...task,requiredJobs:[n]},observation()));
+ assert.equal(monitor.decide(task,observation([run(1,[job("core"),job("simulator"),job(" ")])])).action,"BLOCKED");
+});

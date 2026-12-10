@@ -7,9 +7,12 @@ const pos=v=>Number.isSafeInteger(v)&&v>0;
 const risks=Object.freeze({critical:0,large:1,medium:2,small:3});
 const status=new Set(["queued","in_progress","completed","waiting","requested","pending"]);
 const terminal=new Set(["success","failure","cancelled","timed_out","action_required","neutral","skipped","stale","startup_failure"]);
-const names=v=>Array.isArray(v)&&v.length>0&&v.length<=40&&v.every(s=>typeof s==="string"&&s.trim().length>0&&s.length<=120)&&new Set(v).size===v.length;
+const dense=(v,max)=>Array.isArray(v)&&v.length<=max&&Array.from({length:v.length},(_,i)=>Object.hasOwn(v,i)).every(Boolean);
+const name=s=>typeof s==="string"&&s.trim()===s&&s.length>0&&s.length<=120;
+const names=v=>dense(v,40)&&v.length>0&&v.every(name)&&new Set(v).size===v.length;
+const incompatibleWithSuccess=new Set(["failure","cancelled","timed_out","action_required","stale","startup_failure"]);
 export function createCIMonitor({projects, maxRepairs=2, maxTasks=100}={}){
- check(Array.isArray(projects)&&projects.length>0&&projects.length<=100&&projects.every(p=>typeof p==="string"&&/^g-[a-z0-9-]{1,70}$/.test(p))&&new Set(projects).size===projects.length,"invalid project policy");
+ check(dense(projects,100)&&projects.length>0&&projects.every(p=>typeof p==="string"&&/^g-[a-z0-9-]{1,70}$/.test(p))&&new Set(projects).size===projects.length,"invalid project policy");
  check(Number.isSafeInteger(maxRepairs)&&maxRepairs>=0&&maxRepairs<=3&&pos(maxTasks)&&maxTasks<=100,"invalid limits");
  const allowed=new Set(projects);
  function decide(t,obs){
@@ -17,18 +20,20 @@ export function createCIMonitor({projects, maxRepairs=2, maxTasks=100}={}){
   const result=(action,reason,extra={})=>Object.freeze({role:"CI Monitor",kind:"untrusted-action-proposal",taskId:t.id,project:t.project,headSha:t.headSha,baseSha:t.baseSha,registrySha:t.registrySha,action,reason,...extra});
   // Evidence must be independently retrieved by a host; input is never authentication.
   if(!obs||obs.project!==t.project||obs.headSha!==t.headSha||obs.baseSha!==t.baseSha||obs.registrySha!==t.registrySha)return result("BLOCKED","missing or stale binding");
-  if(!Array.isArray(obs.runs)||obs.runs.length===0||obs.runs.length>40)return result("BLOCKED","missing or incomplete runs");
+  if(!dense(obs.runs,40)||obs.runs.length===0)return result("BLOCKED","missing or incomplete runs");
   const ids=new Set(),jobs=new Map();
   for(const run of obs.runs){
-   if(!run||!pos(run.id)||ids.has(run.id)||run.headSha!==t.headSha||run.baseSha!==t.baseSha||!status.has(run.status)||!Array.isArray(run.jobs)||run.jobs.length>100)return result("BLOCKED","invalid run evidence");
+   if(!run||!pos(run.id)||ids.has(run.id)||run.headSha!==t.headSha||run.baseSha!==t.baseSha||!status.has(run.status)||!dense(run.jobs,100))return result("BLOCKED","invalid run evidence");
    ids.add(run.id);
-   if(run.status!=="completed"){
-    if(run.conclusion!=null)return result("BLOCKED","contradictory active run");
-    continue;
-   }
-   if(!terminal.has(run.conclusion)||run.jobs.length===0)return result("BLOCKED","invalid terminal run");
+   const active=run.status!=="completed", local=new Set();
+   if(active?run.conclusion!=null:!terminal.has(run.conclusion)||run.jobs.length===0)return result("BLOCKED","contradictory or invalid run");
    for(const j of run.jobs){
-    if(!j||typeof j.name!=="string"||j.name.length>120||j.status!=="completed"||!terminal.has(j.conclusion)||jobs.has(j.name))return result("BLOCKED","invalid or ambiguous job evidence");
+    if(!j||!name(j.name)||local.has(j.name)||!status.has(j.status))return result("BLOCKED","invalid or ambiguous job evidence");
+    local.add(j.name);
+    if(j.status==="completed"? !terminal.has(j.conclusion):j.conclusion!=null)return result("BLOCKED","contradictory job state");
+    if(active)continue;
+    if(j.status!=="completed"||jobs.has(j.name))return result("BLOCKED","invalid or ambiguous terminal job");
+    if(run.conclusion==="success"&&incompatibleWithSuccess.has(j.conclusion))return result("BLOCKED","successful run contains failed job");
     jobs.set(j.name,{conclusion:j.conclusion,runId:run.id,runConclusion:run.conclusion});
    }
   }
@@ -45,7 +50,7 @@ export function createCIMonitor({projects, maxRepairs=2, maxTasks=100}={}){
   return result("INSPECT","candidate CI success; independent Inspector required");
  }
  function queue(entries){
-  check(Array.isArray(entries)&&entries.length<=maxTasks,"queue exceeds budget");
+  check(dense(entries,maxTasks),"queue exceeds budget");
   const seen=new Set();
   const result=entries.map(e=>{check(e&&e.task&&!seen.has(e.task.id),"duplicate task");const proposal=decide(e.task,e.observation);seen.add(e.task.id);return {proposal,risk:risks[e.task.risk]}});
   const order={DIAGNOSE:0,INSPECT:1,BLOCKED:2,WAIT:3};
