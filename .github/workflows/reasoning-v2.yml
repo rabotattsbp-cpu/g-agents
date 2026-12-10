@@ -1,0 +1,36 @@
+name: G Agents real Reasoning 2.0
+on:
+  pull_request:
+    paths:
+      - 'src/reasoning-v2.mjs'
+      - 'src/polynomial-proof.mjs'
+      - 'src/warm-trial-*.mjs'
+      - 'src/code-pipeline.mjs'
+      - 'src/code-review.mjs'
+      - 'scripts/reasoning-v2-*'
+      - 'test/reasoning-v2.test.mjs'
+      - '.github/workflows/reasoning-v2.yml'
+permissions:
+  contents: read
+jobs:
+  reasoning:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        pass: [1, 2, 3]
+    env:
+      G_PASS: ${{ matrix.pass }}
+      G_CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: bash scripts/reasoning-v2-smoke.sh
+      - name: Remove disposable containers
+        if: always()
+        run: |
+          docker rm -fv g-reason-lab g-reason-fetch 2>/dev/null || true
+          docker volume rm g-reason-weights 2>/dev/null || true
+          test -z "$(docker ps -aq --filter name=g-code-)"

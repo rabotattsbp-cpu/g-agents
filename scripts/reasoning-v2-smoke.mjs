@@ -1,0 +1,12 @@
+import assert from "node:assert/strict";
+import {performance} from "node:perf_hooks";
+import {createWarmTrialRunner} from "../src/warm-trial-runner.mjs";
+import {createSandbox} from "../src/sandbox.mjs";
+import {runReasoningV2} from "../src/reasoning-v2.mjs";
+import {MODEL_MANIFESTS} from "../src/engine-policy-v2.mjs";
+const [model,passText,manifest]=process.argv.slice(2),pass=Number(passText),candidateSha=process.env.G_CANDIDATE_SHA;
+assert.match(candidateSha,/^[a-f0-9]{40}$/);assert.ok(Object.hasOwn(MODEL_MANIFESTS,model));assert.equal(manifest,MODEL_MANIFESTS[model]);
+const start=performance.now(),runner=createWarmTrialRunner({model,maxCalls:9,maxTokens:256,contextTokens:1024,timeoutMs:90000});
+const r=await runReasoningV2({runner,sandbox:createSandbox(),model,pass,onResult:row=>console.log("REASONING_V2_TASK "+JSON.stringify({candidateSha,model,pass,...row}))});
+assert.equal(r.requests,9);assert.equal(r.rows.length,3);assert.equal(runner.status().attempted,9);
+console.log("REASONING_V2_SCORE "+JSON.stringify({candidateSha,manifest,model,pass,direct:r.direct,guided:r.guided,combined:r.combined,total:r.total,requests:r.requests,elapsedMs:Math.round(performance.now()-start),authority:false}));
