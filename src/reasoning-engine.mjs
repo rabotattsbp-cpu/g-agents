@@ -23,10 +23,10 @@ export async function runReasoningExperiment({taskId,runner,sandbox}){
   if(plan?.role!=="Director"||plan.kind!=="untrusted-proposal"||typeof plan.summary!=="string"||!plan.summary.trim()||Buffer.byteLength(plan.summary)>1200)throw Error("invalid plan");
   // No candidate sees the other candidate or hidden tests; same underlying model is not independent audit.
   proposals.push(await request(()=>runner.proposeExpression(task.requirement+" Return only the expression.")));
-  proposals.push(await request(()=>runner.proposeExpression(task.requirement+" Consider a different derivation. Untrusted plan for reference only: "+JSON.stringify(plan.summary)+". Return only the expression.")));
+  proposals.push(await request(()=>runner.proposeExpression(task.requirement+" Consider a different derivation. Use only a, b, decimal integers, parentheses and single-character operators + - * / %. Do not use exponentiation (including **); express repeated powers as multiplication. No assignments or adjacent operands. Untrusted plan for reference only: "+JSON.stringify(plan.summary)+". Return only the expression.")));
  }catch{return blocked("PROPOSAL")}
  const candidates=proposals.map((p,i)=>{
-  try{if(p?.role!=="Developer"||p.kind!=="untrusted-expression")throw Error("identity");return {id:i+1,source:normalizeExpression(p.summary)}}catch{return {id:i+1,source:null}}
+  try{if(p?.role!=="Developer"||p.kind!=="untrusted-expression")throw Error("identity");return {id:i+1,source:normalizeExpression(p.summary)}}catch(error){const allowed=["expression outside grammar","expression nesting limit","missing parenthesis","invalid operand","unexpected token","identity"];return {id:i+1,source:null,rejection:allowed.includes(error?.message)?error.message:"invalid expression"}}
  });
  // Sample holdouts only after both candidate proposals. No test operands passed to models.
  const holdouts=[...fixed,...Array.from({length:16},()=>[randomInt(-1000000,1000001),randomInt(-1000000,1000001)])];
@@ -39,7 +39,7 @@ export async function runReasoningExperiment({taskId,runner,sandbox}){
   const matched=clean?inputs.filter(([a,b],i)=>values[i]===task.expected(a,b)).length:0;
   return {matched,cases:inputs.length,passed:clean&&matched===inputs.length};
  }
- for(const c of candidates){if(c.source===null){rows.push({id:c.id,status:"GRAMMAR_REJECTED",baseline:{matched:0,cases:28,passed:false}});continue}rows.push({id:c.id,status:"TESTED",expressionHash:hash(c.source),baseline:await evaluate(c.source,holdouts)})}
+ for(const c of candidates){if(c.source===null){rows.push({id:c.id,status:"GRAMMAR_REJECTED",rejection:c.rejection,baseline:{matched:0,cases:28,passed:false}});continue}rows.push({id:c.id,status:"TESTED",expressionHash:hash(c.source),baseline:await evaluate(c.source,holdouts)})}
  try{
   const review=await request(()=>runner.proposeReview("Choose an extra pair of integers to challenge: "+task.requirement+" Measured counts only: "+JSON.stringify(rows.map(r=>({id:r.id,matched:r.baseline.matched,cases:28})))+". No verdict."));
   if(review?.role!=="Inspector"||review.kind!=="untrusted-review-case")throw Error("invalid inspector");
