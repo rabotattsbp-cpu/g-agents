@@ -1,0 +1,20 @@
+name: G Agents Learning 2.2 independent regression
+on:
+  pull_request:
+    paths:
+      - 'src/learning-feedback.mjs'
+      - 'src/learning-trial-v22.mjs'
+      - 'src/learning-v22.mjs'
+      - 'test/learning-v22.test.mjs'
+      - '.github/workflows/learning-v22-regression.yml'
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: node --test test/learning-v22.test.mjs test/learning-v21.test.mjs test/learning-v2.test.mjs test/reasoning-v2.test.mjs

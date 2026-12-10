@@ -1,0 +1,39 @@
+name: G Agents real Learning 2.2
+on:
+  pull_request:
+    paths:
+      - 'src/learning-trial-v22.mjs'
+      - 'src/learning-diagnostics.mjs'
+      - 'src/learning-feedback.mjs'
+      - 'src/learning-v22.mjs'
+      - 'src/polynomial-proof.mjs'
+      - 'src/warm-trial-*.mjs'
+      - 'fixtures/learning-v22-history.json'
+      - 'scripts/learning-v22-*'
+      - 'test/learning-v22.test.mjs'
+      - '.github/workflows/learning-v22.yml'
+permissions:
+  contents: read
+jobs:
+  learning:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        pass: [1, 2, 3]
+    env:
+      G_PASS: ${{ matrix.pass }}
+      G_CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+      G_REGISTRY_SHA: 34a9abbd8ee66f66ff3e3ff3f8aa4797efd95fb5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: bash scripts/learning-v22-smoke.sh
+      - name: Remove disposable containers
+        if: always()
+        run: |
+          docker rm -fv g-learn22-lab g-learn22-fetch 2>/dev/null || true
+          docker volume rm g-learn22-weights 2>/dev/null || true
+          test -z "$(docker ps -aq --filter name=g-code-)"
