@@ -16,7 +16,7 @@ test("adaptive retry only after recognized formal failure, never leaks reference
 test("direct successes retained, square rejection gets one targeted retry, all sandbox checks preserved",async()=>{
  let attempted=0,n=0,runs=0;const prompts=[],diag=[];
  const runner={status:()=>({attempted,remaining:9-attempted,active:false,stopped:false,maxRequestedGeneratedTokens:2304}),async proposeExpression(s){attempted++;prompts.push(s);return {model,role:"Developer",kind:"untrusted-expression",summary:["2*(a+b)**2","2*(a+b)*(a+b)","(a+2)*(b-3)","2*a-4*b+9"][n++]}},async proposeReview(){attempted++;return {model,role:"Inspector",kind:"untrusted-review-case",summary:"1,-2"}}};
- const sandbox={async run(code){const pairs=JSON.parse(code.match(/^const pairs=(.*?);const f=/)[1]),f=[(a,b)=>2*(a+b)*(a+b),(a,b)=>(a+2)*(b-3),(a,b)=>2*a-4*b+9][Math.floor(runs++/2)];return {ok:true,exitCode:0,reason:null,stderr:"",stdout:JSON.stringify(pairs.map(([a,b])=>f(a,b)))}}};
+ const sandbox={async run(code){const pairs=JSON.parse(code.match(/^const pairs=(.*?);const f=/)[1]),f=[(a,b)=>2*(a+b)*(a+b),(a,b)=>(a+2)*(b-3),(a,b)=>2*a-4*b+9][Math.floor(runs++/2)];assert.equal(pairs.length,runs%2===1?28:4);return {ok:true,exitCode:0,reason:null,stderr:"",stdout:JSON.stringify(pairs.map(([a,b])=>f(a,b)))}}};
  const r=await runLearningTrialV22({runner,sandbox,model,onDiagnostic:x=>diag.push(x)});
  assert.equal(r.requests,7);assert.equal(runs,6);assert.ok(r.rows.every(x=>x.status==="PASS"&&x.baseMatched===28&&x.reviewMatched===4));assert.deepEqual(r.rows.map(x=>x.retried),[true,false,false]);assert.match(prompts[1],/not \*\*/);assert.ok(!prompts[1].includes("2*(a+b)*(a+b)"));assert.equal(diag.length,4);
 });
