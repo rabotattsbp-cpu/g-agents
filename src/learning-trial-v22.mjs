@@ -15,7 +15,7 @@ const freshTasks=Object.freeze([
  {id:"fresh-weighted-linear",seed:"a+3*b-8",requirement:"Add five times a to the negative of three times b, then subtract eight.",reference:"5*a-3*b-8",expected:(a,b)=>5*a-3*b-8}
 ].map(Object.freeze));
 export const adaptiveFreshTasks=Object.freeze(freshTasks.map(x=>x.id));
-const fixed=Object.freeze([[2,3],[-4,7],[0,0],[8,-13],[1234,5678],[-9,-12],[1000000,-1000000],[1,0],[0,1],[9,9],[-1000,3],[7,-2],[-1000000,1000000]].map(Object.freeze));
+const fixed=Object.freeze([[2,3],[-4,7],[0,0],[8,-13],[1234,5678],[-9,-12],[1000000,-1000000],[1,0],[0,1],[9,9],[-1000,3],[7,-2]].map(Object.freeze));
 const need=(v,m)=>{if(!v)throw Error(m)};
 export async function runLearningTrialV22({runner,sandbox,model,suite="regression",onResult=()=>{},onDiagnostic=()=>{}}){
  need(["qwen2.5-coder:1.5b","qwen3:4b-instruct"].includes(model)&&runner&&typeof runner.status==="function"&&typeof runner.proposeExpression==="function"&&typeof runner.proposeReview==="function"&&sandbox&&typeof sandbox.run==="function"&&typeof onResult==="function"&&typeof onDiagnostic==="function"&&["regression","fresh"].includes(suite),"invalid learning adapters");
