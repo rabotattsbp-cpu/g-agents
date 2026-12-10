@@ -20,7 +20,7 @@ async function correction(runner,sandbox){
  let p,status,expression;
  try{p=await runner.proposeExpression("Correct the previous expression a*a-b*b. The task is to subtract b from a, then square the difference. The previous solution passed "+seed.matched+" of "+seed.cases+" checks. Return only the corrected arithmetic expression.")}
  catch{status="MODEL_REJECTED"}
- if(!status){try{if(p?.role!=="Developer"||p.kind!=="untrusted-expression")throw Error("invalid correction");expression=normalizeExpression(p.summary)}catch{status="GRAMMAR_REJECTED"}}
+ if(!status){try{if(p?.role!=="Developer"||p.kind!=="untrusted-expression")throw Error("invalid correction");normalizeExpression(p.summary);expression=p.summary}catch{status="GRAMMAR_REJECTED"}}
  const result=status?{clean:false,matched:0,cases:pairs.length}:await evaluate(sandbox,expression);
  return Object.freeze({seedMatched:seed.matched,matched:result.matched,cases:result.cases,status:status??(result.clean&&result.matched===result.cases?"PASS":"INCORRECT"),attempted:1,elapsedMs:Math.round(performance.now()-started)});
 }
