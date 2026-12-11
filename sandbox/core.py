@@ -62,7 +62,7 @@ def run_task(source,argv,*,image_id,approved=False,timeout=20):
                 "--mount",f"type=bind,src={staging},dst=/input,readonly",
                 "--workdir=/work","--env","HOME=/tmp","--env","PATH=/usr/local/bin:/usr/bin:/bin",
                 "--entrypoint","/bin/sh",image_id,"-c",
-                "cp -R /input/. /work/ && chmod -R u+rwX /work && exec \"$@\"", "g-sandbox",*argv]
+                "mkdir /work/task && cp -R /input/. /work/task/ && chmod -R u+rwX /work/task && cd /work/task && exec \"$@\"", "g-sandbox",*argv]
         # Bound host-side output: use file with RLIMIT_FSIZE on the Docker CLI.
         import resource
         def limit():
