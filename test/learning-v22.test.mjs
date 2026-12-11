@@ -40,3 +40,5 @@ test("both suites require 9/9, strict gain, and preservation of historical cases
 test("gate blocks forged accounting, missing pairs, stale registry and invalid proof status",()=>{
  for(const change of [a=>a.regression[0].requests=6,a=>a.fresh.pop(),a=>a.fresh[0].registrySha="c".repeat(40),a=>a.regression[1].rows[0].formal=false,a=>a.fresh[0].rows[0].retried=true]){const a=data();change(a);assert.throws(()=>evaluateLearningV22(a))}
 });
+
+test("coefficient repair uses independent decomposition without answer leakage",()=>{const feedback=repairFeedback({status:"FORMAL_MISMATCH",reason:"COEFFICIENT_MISMATCH",proof:{canonical:"SECRET_REFERENCE"},summary:"SECRET_OUTPUT"});assert.match(feedback,/Rebuild from the requirement/);assert.match(feedback,/zero and unit inputs/);assert.ok(!feedback.includes("SECRET"));assert.equal(repairFeedback({status:"PROVED",reason:"COEFFICIENT_MISMATCH"}),null);});
