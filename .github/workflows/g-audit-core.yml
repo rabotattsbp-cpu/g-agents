@@ -23,4 +23,4 @@ jobs:
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
         run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
       - run: node --version
-      - run: node --test audit/core.test.mjs
+      - run: node --test audit/*.test.mjs
