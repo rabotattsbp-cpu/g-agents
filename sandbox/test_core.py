@@ -56,10 +56,14 @@ print('NETWORK_PRIVILEGES_OK')
         self.assertTrue(r["timed_out"],r)
         self.assertFalse(docker("ps","-aq","--filter","name=g-sandbox-").strip())
     def test_output_bound(self):
-        r=self.run_guest("import sys; sys.stdout.write('x'*4000000); sys.stdout.flush()")
+        r=self.run_guest("import sys; print('OUTPUT_STARTED',flush=True); sys.stdout.write('x'*4000000); sys.stdout.flush()")
+        self.assertTrue(r["output"].startswith("OUTPUT_STARTED"),r["output"][:200])
+        self.assertGreaterEqual(len(r["output"].encode()),MAX_OUTPUT//2)
         self.assertLessEqual(len(r["output"].encode()),MAX_OUTPUT+4)
     def test_memory_limit(self):
-        r=self.run_guest("x=bytearray(200*1024*1024);print(len(x))")
+        r=self.run_guest("print('MEMORY_STARTED',flush=True); x=bytearray(200*1024*1024);print('UNEXPECTED_ALLOCATION',len(x))")
+        self.assertIn("MEMORY_STARTED",r["output"])
+        self.assertNotIn("UNEXPECTED_ALLOCATION",r["output"])
         self.assertNotEqual(r["exit_code"],0,r)
         self.assertFalse(r["timed_out"])
     def test_reject_unsafe_input(self):
