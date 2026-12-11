@@ -10,6 +10,6 @@ try{
  const response=await fetch(`http://127.0.0.1:${s.port}/v1/status`,{headers:{Authorization:'Bearer '+s.token},redirect:'error',signal:AbortSignal.timeout(3000)});
  const status=response.ok?await response.json():null;const ovh=status?.providers?.ovh_anonymous;
  const evidenceVerified=verifyLiveEvidence(status,result,a.status());
- console.log(JSON.stringify({kind:'anonymous_live',status:a.status().state,correct,evidenceVerified,model:result?.model??null,usageTokens:result?.usageTokens??null,elapsedMs:Math.round(performance.now()-start),accountedRequests:ovh?.minute?.requests??null,blockReason:ovh?.block_reason??null,authenticatedProvidersEnabled:status?Object.entries(status.providers).filter(([name,p])=>name!=='ovh_anonymous'&&p.enabled).length:null}));
+ console.log(JSON.stringify({kind:'anonymous_live',status:a.status().state,correct,evidenceVerified,model:result?.model??null,usageTokens:result?.usageTokens??null,elapsedMs:Math.round(performance.now()-start),accountedRequests:ovh?.minute?.requests??null,blockReason:ovh?.block_reason??null,retryAfterSeconds:ovh?.retry_after_seconds??null,authenticatedProvidersEnabled:status?Object.entries(status.providers).filter(([name,p])=>name!=='ovh_anonymous'&&p.enabled).length:null}));
  if(!evidenceVerified)process.exitCode=2;
 }finally{await s.close()}

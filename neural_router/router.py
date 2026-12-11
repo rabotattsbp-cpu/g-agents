@@ -1,6 +1,7 @@
 """G Neural Router AI-03: private, server-side, text-only development gateway."""
 from __future__ import annotations
-import json, os, sqlite3, time, urllib.request, urllib.error, uuid, re
+import json, os, sqlite3, time, urllib.request, urllib.error, uuid, re, math
+from email.utils import parsedate_to_datetime
 from dataclasses import dataclass
 from contextlib import contextmanager
 from pathlib import Path
@@ -71,7 +72,8 @@ class Ledger:
             if block_reason is not None:
                 self._block(c,p,block_seconds,block_reason)
     def _block(self,c,p,seconds,reason):
-        c.execute('INSERT INTO blocks VALUES(?,?,?) ON CONFLICT(p) DO UPDATE SET until=MAX(blocks.until,excluded.until),reason=excluded.reason',(p.name,self.clock()+seconds,reason))
+        # A later short failure must not erase a longer safety block or its reason.
+        c.execute('INSERT INTO blocks VALUES(?,?,?) ON CONFLICT(p) DO UPDATE SET until=excluded.until,reason=excluded.reason WHERE excluded.until>=blocks.until',(p.name,self.clock()+seconds,reason))
     def block(self,p,seconds,reason):
         with self.tx() as c: self._block(c,p,seconds,reason)
     def status(self):
@@ -85,6 +87,7 @@ class Ledger:
                 b=c.execute('SELECT until,reason FROM blocks WHERE p=?',(p.name,)).fetchone()
                 item['blocked']=bool(b and b[0]>now)
                 item['block_reason']=b[1] if item['blocked'] else None
+                item['retry_after_seconds']=math.ceil(b[0]-now) if item['blocked'] else 0
                 out[p.name]=item
         return out
 
@@ -93,6 +96,20 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 class UpstreamError(Exception):
     def __init__(self,status,delay=0): self.status=status; self.delay=delay
+
+def retry_after_seconds(value,now=None):
+    """RFC 9110: either delay-seconds or HTTP-date. Never shorten a valid delay."""
+    if not isinstance(value,str): return 0
+    value=value.strip()
+    if re.fullmatch(r'[0-9]+',value):
+        # Avoid integer conversion limits; absurd durations mean no practical retry.
+        digits=value.lstrip('0') or '0'
+        return int(digits) if len(digits)<=12 else 10**12
+    try:
+        date=parsedate_to_datetime(value)
+        if date.tzinfo is None: return 0
+        return max(0,math.ceil(date.timestamp()-(time.time() if now is None else now)))
+    except (ValueError,TypeError,OverflowError,OSError): return 0
 
 def http_transport(p, key, payload):
     headers={'Content-Type':'application/json'}
@@ -110,8 +127,7 @@ def http_transport(p, key, payload):
             if len(data)>1_000_000: raise UpstreamError(502)
             return json.loads(data)
     except urllib.error.HTTPError as e:
-        try: delay=int(e.headers.get('Retry-After','0'))
-        except (ValueError,TypeError): delay=0
+        delay=retry_after_seconds(e.headers.get('Retry-After')) if e.headers else 0
         raise UpstreamError(e.code,delay) from None
     except (OSError,ValueError): raise UpstreamError(503) from None
 
@@ -127,7 +143,8 @@ def read_json(url,key=None):
             value=json.loads(data)
             if not isinstance(value,dict): raise UpstreamError(502)
             return value
-    except urllib.error.HTTPError as e: raise UpstreamError(e.code) from None
+    except urllib.error.HTTPError as e:
+        raise UpstreamError(e.code,retry_after_seconds(e.headers.get('Retry-After')) if e.headers else 0) from None
     except (OSError,ValueError): raise UpstreamError(503) from None
 
 def zero(value):
@@ -237,8 +254,8 @@ class Router:
                 raise
             except UpstreamError as e:
                 if e.status in (401,402,403): seconds,reason=86400,'auth_or_billing'
-                elif e.status==429: seconds,reason=max(60,min(86400,e.delay)),'rate_limit'
-                else: seconds,reason=60,'upstream_error'
+                elif e.status==429: seconds,reason=max(300 if p==OVH else 60,e.delay),'rate_limit'
+                else: seconds,reason=max(60,e.delay),'upstream_error'
                 self.ledger.settle(p,rid,status='upstream_error',block_reason=reason,block_seconds=seconds)
         raise RouterError('no_free_route_available')
 
