@@ -25,7 +25,7 @@ jobs:
     env:
       G_PASS: ${{ matrix.pass }}
       G_CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
-      G_REGISTRY_SHA: c7608d35453b1b5163ff1f7d2a808d584418d9f5
+      G_REGISTRY_SHA: cab83fcd020dfbe4a96b15f8f3bd159a42f886e2
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
