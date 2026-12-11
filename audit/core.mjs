@@ -20,7 +20,7 @@ const isHex=(x,re)=>typeof x==='string'&&re.test(x);
 function genesis(id){need(isHex(id,hex32),'invalid ledger id');return digest(bytes(['G-AUDIT-GENESIS-0.1',id]))}
 function operation(o){need(fields(o,'operationId,kind,payloadDigest')&&isHex(o.operationId,hex32)&&kinds.has(o.kind)&&isHex(o.payloadDigest,hex64),'invalid operation metadata');return [o.operationId,o.kind,o.payloadDigest]}
 function recordBody(r){return [r.ledgerId,r.sequence,r.previousHash,r.operationId,r.kind,r.payloadDigest]}
-function verifyRecord(r,id,seq,previousHash,verificationKey){
+export function verifyRecord(r,id,seq,previousHash,verificationKey){
  need(fields(r,'ledgerId,sequence,previousHash,operationId,kind,payloadDigest,hash,signature'),'invalid record shape');
  need(r.ledgerId===id&&r.sequence===seq&&Number.isSafeInteger(r.sequence)&&r.previousHash===previousHash,'broken sequence or chain');
  operation({operationId:r.operationId,kind:r.kind,payloadDigest:r.payloadDigest});
@@ -36,6 +36,10 @@ export function verifyJournal(records,{ledgerId,verificationKey}){
  return Object.freeze({ledgerId,sequence:records.length,head});
 }
 function checkpointBody(c){return [c.ledgerId,c.sequence,c.head]}
+export function verifyCheckpointHead(c,{ledgerId,sequence,head,inspectorKey}){
+ need(fields(c,'ledgerId,sequence,head,signature')&&c.ledgerId===ledgerId&&c.sequence===sequence&&c.head===head&&Number.isSafeInteger(sequence)&&sequence>=0&&isHex(head,hex64),'checkpoint head mismatch');
+ need(validSignature(inspectorKey,'G-AUDIT-CHECKPOINT-0.1',checkpointBody(c),c.signature),'invalid checkpoint signature');return true;
+}
 export function verifyCheckpoint(records,{ledgerId,verificationKey,inspectorKey,checkpoint}){
  need(!sameKey(verificationKey,inspectorKey),'Inspector key must be independent');
  const state=verifyJournal(records,{ledgerId,verificationKey});
@@ -64,7 +68,8 @@ function createRecord(o,ledgerId,sequence,previousHash,signingKey){
 }
 // Dedicated service only. Directory must already exist and be accessible only to its owner.
 // Exclusive lock is deliberately retained after a process crash; recovery is an operator action.
-export async function openJournal({directory,ledgerId,signingKey,verificationKey,readTrustedCheckpoint,inspectorKey,initialize=false,checkpoint}){
+export async function openJournal({directory,ledgerId,signingKey,verificationKey,readTrustedCheckpoint,inspectorKey,initialize=false,checkpoint,commitRecord,requireFullyAnchored=false}){
+ need(typeof requireFullyAnchored==='boolean'&&((requireFullyAnchored&&typeof commitRecord==='function')||(!requireFullyAnchored&&commitRecord===undefined)),'invalid durable replication configuration');
  need(checkpoint===undefined,'caller checkpoint forbidden');
  need(typeof readTrustedCheckpoint==='function','independent checkpoint required');
  need(typeof initialize==='boolean','invalid initialization mode');
@@ -92,7 +97,8 @@ export async function openJournal({directory,ledgerId,signingKey,verificationKey
   need(!raw.length||raw.endsWith('\n'),'incomplete journal tail');
   const records=raw.length?raw.slice(0,-1).split('\n').map(s=>JSON.parse(s)):[];
   let state=verifyJournal(records,{ledgerId,verificationKey});
-  verifyCheckpoint(records,{ledgerId,verificationKey,inspectorKey,checkpoint:anchor});
+  const anchored=verifyCheckpoint(records,{ledgerId,verificationKey,inspectorKey,checkpoint:anchor});
+  if(requireFullyAnchored)need(anchored.unanchored===0,'unanchored journal suffix requires recovery');
   await checkFile();
   const seen=new Set(records.map(r=>r.operationId));
   const dir=await open(directory,'r');try{await dir.sync()}finally{await dir.close()}
@@ -109,6 +115,7 @@ export async function openJournal({directory,ledgerId,signingKey,verificationKey
      const line=JSON.stringify(r)+'\n';
      await file.writeFile(line,'utf8');await file.sync();
      expectedSize+=Buffer.byteLength(line,'utf8');await checkFile();
+     if(requireFullyAnchored){await commitRecord(r);await checkFile()}
     }catch(e){failure=e;throw e}
     seen.add(r.operationId);state={ledgerId,sequence:r.sequence,head:r.hash};return r;
    });
