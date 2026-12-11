@@ -54,6 +54,7 @@ export async function runLearningTrialV22({runner,sandbox,model,suite="regressio
   proof=diagnostic.proof;status=diagnostic.status;
   if(proof?.equivalent){
    const pairs=[...fixed,...Array.from({length:16},()=>[randomInt(-1000000,1000001),randomInt(-1000000,1000001)])];
+   need(pairs.length===28,"invalid base scenario count");
    const base=await execute(proof.canonical,task,pairs);baseMatched=base.matched;
    let additional={matched:0,clean:false};
    if(extra){const [a,b]=extra;additional=await execute(proof.canonical,task,[[a,b],[b,a],[a,0],[0,b]]);reviewMatched=additional.matched}
