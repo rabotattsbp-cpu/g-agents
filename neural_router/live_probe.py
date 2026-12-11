@@ -9,6 +9,22 @@ CATALOGS={
     'openrouter':'https://openrouter.ai/api/v1/models',
     'ovh_anonymous':'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/models'}
 
+def verify_probe_evidence(result,state):
+    try:
+        p=state['providers']; ovh=p[OVH.name]; usage=result['usage_tokens']
+        return (state['budget_usd']==0 and state['mode']=='development_only'
+                and set(p)=={QWEN.name,GEMMA.name,OVH.name}
+                and result['provider']==OVH.name and result['model']==OVH.model
+                and result['attempted']==[OVH.name] and result['requires_review'] is True
+                and result['truncated'] is False and result['text'].strip()=='24'
+                and type(usage) is int and 0<usage<=OVH.tpm
+                and ovh['enabled'] is True and ovh['blocked'] is False
+                and ovh['block_reason'] is None and ovh['model']==OVH.model
+                and ovh['billing_verification']=='anonymous_test_only'
+                and all(ovh[window]['requests']==1 and ovh[window]['tokens_accounted']==usage for window in ('minute','day'))
+                and all(p[name]['enabled'] is False and all(p[name][window]['requests']==0 for window in ('minute','day')) for name in (QWEN.name,GEMMA.name)))
+    except (KeyError,TypeError,AttributeError): return False
+
 def main():
     parser=argparse.ArgumentParser(); parser.add_argument('--anonymous-live',action='store_true'); parser.add_argument('--report',default='live_report.json'); args=parser.parse_args()
     report={'timestamp_utc':datetime.datetime.now(datetime.timezone.utc).isoformat(),'catalogs':{},'authenticated_inference_requests':0,'anonymous_inference_attempts':0,'anonymous_successes':0,'account_billing_verified':False}
@@ -28,8 +44,11 @@ def main():
         with tempfile.TemporaryDirectory() as temp:
             r=Router(Ledger(Path(temp)/'quota.db'),{OVH.enable_env:'1'})
             try:
-                result=r.route({'project':'G AI','task':'math','prompt':'Return only the integer 24, the volume of a box of dimensions 2, 3, 4.','data_class':'synthetic','max_output_tokens':256})
-                report['anonymous_successes']=1; report['anonymous_result']={'status':'response_received','provider':result['provider'],'model':result['model'],'answer_correct':result['text'].strip()=='24','text':result['text'],'truncated':result['truncated'],'usage_tokens':result['usage_tokens']}
+                result=r.route({'project':'G AI','task':'math','prompt':'Compute the volume of a box with sides 2, 3 and 4. Return only the integer.','data_class':'synthetic','anonymous_only':True,'max_output_tokens':512})
+                state=r.status()
+                verified=verify_probe_evidence(result,state)
+                report['anonymous_successes']=int(verified)
+                report['anonymous_result']={'status':'verified_response' if verified else 'unverified_response','provider':result['provider'],'model':result['model'],'answer_correct':result['text'].strip()=='24','evidence_verified':verified,'truncated':result['truncated'],'usage_tokens':result['usage_tokens']}
             except RouterError as e:
                 report['anonymous_result']={'status':'no_verified_response','error':e.code,'provider_state':r.status()['providers'][OVH.name]}
             report['anonymous_result']['elapsed_seconds']=round(time.monotonic()-start,3)

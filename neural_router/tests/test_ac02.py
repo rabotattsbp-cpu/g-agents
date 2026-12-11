@@ -21,3 +21,32 @@ class AnonymousGateTests(unittest.TestCase):
         for r in (dict(self.req,data_class='public'),dict(self.req,anonymous_only='true'),dict(self.req,anonymous_only=1)):
             with self.assertRaises(RouterError):self.router().route(r)
         self.assertEqual(self.calls,[])
+
+    def test_accounting_rejects_missing_zero_and_unrepresentable_usage(self):
+        for usage in (None,0,-1,True,'20',10**100,4001):
+            with self.subTest(usage=usage):
+                ledger=Ledger(Path(self.tmp.name)/('quota-'+str(usage)+'.db'))
+                def transport(p,k,payload):
+                    self.calls.append(p.name)
+                    return {'model':p.model,'choices':[{'message':{'content':'24'},'finish_reason':'stop'}],'usage':{'total_tokens':usage}}
+                r=Router(ledger,self.env,transport)
+                before=len(self.calls)
+                with self.assertRaisesRegex(RouterError,'budget_guard_triggered'):r.route(self.req)
+                self.assertEqual(self.calls[before:],[OVH.name])
+                self.assertTrue(r.status()['providers'][OVH.name]['blocked'])
+                self.assertGreater(r.status()['providers'][OVH.name]['day']['tokens_accounted'],0)
+                with self.assertRaisesRegex(RouterError,'no_free_route_available'):r.route(self.req)
+                self.assertEqual(self.calls[before:],[OVH.name])
+    def test_probe_evidence_needs_verified_accounting_and_correct_answer(self):
+        from live_probe import verify_probe_evidence
+        from copy import deepcopy
+        r=Router(self.ledger,{OVH.enable_env:'1'},self.transport)
+        result=r.route(self.req); state=r.status()
+        self.assertTrue(verify_probe_evidence(result,state))
+        for bad in (dict(result,text='25'),dict(result,truncated=True),dict(result,attempted=[QWEN.name,OVH.name])):
+            self.assertFalse(verify_probe_evidence(bad,state))
+        for name,field,value in ((OVH.name,'blocked',True),(QWEN.name,'enabled',True)):
+            bad=deepcopy(state);bad['providers'][name][field]=value
+            self.assertFalse(verify_probe_evidence(result,bad))
+        bad=deepcopy(state);bad['providers'][OVH.name]['day']['tokens_accounted']=49
+        self.assertFalse(verify_probe_evidence(result,bad))

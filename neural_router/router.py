@@ -217,6 +217,14 @@ class Router:
                 if not isinstance(content,str) or not content.strip(): raise UpstreamError(502)
                 if choice.get('finish_reason') not in ('stop','length'): raise UpstreamError(502)
                 usage=u.get('total_tokens')
+                # A response cannot be accepted as evidence if accounting is invalid.
+                if type(usage) is not int or usage<=0 or usage>reserve:
+                    # SQLite INTEGER is signed 64-bit; keep the reservation if the
+                    # upstream value is unrepresentable or otherwise untrustworthy.
+                    accounted=usage if type(usage) is int and 0<usage<=2**63-1 else None
+                    self.ledger.settle(p,rid,accounted,status='usage_unverified')
+                    self.ledger.block(p,86400,'token_estimate_exceeded' if type(usage) is int and usage>reserve else 'usage_unverified')
+                    raise RouterError('budget_guard_triggered')
                 self.ledger.settle(p,rid,usage,status='ok')
                 return {'provider':p.name,'model':p.model,'text':content,'usage_tokens':usage if type(usage) is int and usage>=0 else None,'truncated':choice.get('finish_reason')=='length','requires_review':True,'attempted':attempted}
             except RouterError as e:

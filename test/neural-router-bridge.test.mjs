@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
-import {createRouterAdviser,createHybridProposalTeam,FIXTURES} from '../src/neural-router-bridge.mjs';
+import {createRouterAdviser,createHybridProposalTeam,FIXTURES,verifyLiveEvidence} from '../src/neural-router-bridge.mjs';
 const token='a'.repeat(48),task=FIXTURES[0];
 const base=()=>({budget_usd:0,mode:'development_only',providers:{groq:{enabled:false,blocked:false},openrouter:{enabled:false,blocked:false},ovh_anonymous:{enabled:true,blocked:false,model:'Qwen3.8-27B',billing_verification:'anonymous_test_only'}}});
-const good=()=>({provider:'ovh_anonymous',model:'Qwen3.8-27B',requires_review:true,truncated:false,usage_tokens:42,text:'24'});
+const good=()=>({provider:'ovh_anonymous',model:'Qwen3.8-27B',requires_review:true,truncated:false,usage_tokens:42,text:'24',attempted:['ovh_anonymous']});
 async function fake(t,{status=base(),response=good(),routeStatus=200,delay=0,redirect=false,raw=null}={}){
  const calls=[];const s=createServer(async(req,res)=>{let b='';for await(const c of req)b+=c;calls.push({path:req.url,auth:req.headers.authorization,body:b?JSON.parse(b):null});
  if(req.url==='/v1/status'){res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(status));return}
@@ -24,3 +24,33 @@ test('independent Inspector local runner, advice never becomes evidence',async t
 test('router unavailable: local team still completes, no cloud success',async t=>{const f=await fake(t,{routeStatus:503});const d=local(),i=local(),team=createHybridProposalTeam({task,developerRunner:d,inspectorRunner:i,adviser:createRouterAdviser({enabled:true,token,port:f.port})});for(let j=0;j<3;j++)await team.step();assert.equal(team.status().state,'PROPOSALS_COMPLETE');assert.equal(team.cloudStatus().state,'blocked');assert.equal(i.calls.length,1);assert.doesNotMatch(d.calls[1].prompt,/External model advice/)});
 test('invalid configuration and shared Inspector runner rejected',()=>{assert.throws(()=>createRouterAdviser({enabled:true,token:'short'}));assert.throws(()=>createRouterAdviser({port:0}));const d=local();assert.throws(()=>createHybridProposalTeam({task,developerRunner:d,inspectorRunner:d}),/separate/)});
 test('stress: 1000 concurrent calls consume a single reservation',async t=>{const f=await fake(t);const a=createRouterAdviser({enabled:true,token,port:f.port});const all=await Promise.all(Array.from({length:1000},()=>a.advise(task)));assert.equal(all.filter(Boolean).length,1);assert.equal(f.calls.length,2);assert.equal(a.status().attempted,1)});
+
+test('rejects fallback or missing attempt provenance',async t=>{
+ for(const attempted of [undefined,[],['groq','ovh_anonymous'],['groq']]){
+  const f=await fake(t,{response:{...good(),attempted}});
+  const a=createRouterAdviser({enabled:true,token,port:f.port});
+  assert.equal(await a.advise(task),null);assert.equal(a.status().state,'blocked');
+ }
+});
+test('live evidence requires a correct answer and verified post-request ledger',()=>{
+ const status=base();for(const name of Object.keys(status.providers)){
+  const used=name==='ovh_anonymous';const p=status.providers[name];
+  p.minute={requests:used?1:0,tokens_accounted:used?42:0};
+  p.day={...p.minute};p.block_reason=null;
+ }
+ const result={model:'Qwen3.8-27B',kind:'untrusted-advice',text:'24',usageTokens:42};
+ const a={state:'received',attempted:1,budgetUsd:0};
+ assert.equal(verifyLiveEvidence(status,result,a),true);
+ for(const mutate of [s=>s.providers.ovh_anonymous.day.requests=2,s=>s.providers.ovh_anonymous.minute.tokens_accounted=41,s=>s.providers.groq.day.requests=1,s=>s.providers.openrouter.enabled=true,s=>s.providers.ovh_anonymous.blocked=true,s=>delete s.providers.ovh_anonymous.day,s=>s.budget_usd=1]){
+  const bad=structuredClone(status);mutate(bad);assert.equal(verifyLiveEvidence(bad,result,a),false);
+ }
+ assert.equal(verifyLiveEvidence(null,result,a),false);
+ assert.equal(verifyLiveEvidence(status,{...result,text:'25'},a),false);
+ assert.equal(verifyLiveEvidence(status,result,{...a,attempted:2}),false);
+});
+test('rejects invalid UTF-8 even if JSON parses with replacement characters',async t=>{
+ // Construct a complete otherwise-valid JSON document with a malformed UTF-8 text value.
+ const body=Buffer.concat([Buffer.from('{"provider":"ovh_anonymous","model":"Qwen3.8-27B","requires_review":true,"truncated":false,"usage_tokens":42,"attempted":["ovh_anonymous"],"text":"'),Buffer.from([0xff]),Buffer.from('"}')]);
+ const f=await fake(t,{raw:body});const a=createRouterAdviser({enabled:true,token,port:f.port});
+ assert.equal(await a.advise(task),null);assert.equal(a.status().state,'blocked');
+});
