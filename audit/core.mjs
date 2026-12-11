@@ -64,7 +64,10 @@ function createRecord(o,ledgerId,sequence,previousHash,signingKey){
 }
 // Dedicated service only. Directory must already exist and be accessible only to its owner.
 // Exclusive lock is deliberately retained after a process crash; recovery is an operator action.
-export async function openJournal({directory,ledgerId,signingKey,verificationKey,checkpoint,inspectorKey}){
+export async function openJournal({directory,ledgerId,signingKey,verificationKey,readTrustedCheckpoint,inspectorKey,initialize=false,checkpoint}){
+ need(checkpoint===undefined,'caller checkpoint forbidden');
+ need(typeof readTrustedCheckpoint==='function','independent checkpoint required');
+ need(typeof initialize==='boolean','invalid initialization mode');
  need(sameKey(createPublicKey(key(signingKey,'private')),verificationKey),'signing key mismatch');
  genesis(ledgerId);
  const d=await lstat(directory);need(d.isDirectory()&&!d.isSymbolicLink()&&(d.mode&0o077)===0,'private journal directory required');
@@ -72,13 +75,25 @@ export async function openJournal({directory,ledgerId,signingKey,verificationKey
  const lock=await open(lockPath,'wx',0o600);
  let file;
  try{
-  file=await open(filePath,constants.O_RDWR|constants.O_APPEND|constants.O_CREAT|constants.O_NOFOLLOW,0o600);
-  const st=await file.stat();need(st.isFile()&&(st.mode&0o077)===0,'private regular journal required');
+  // This reader is provisioned by the trusted service, not by an agent/request.
+  // Never create a missing existing ledger. Bootstrap requires a signed genesis.
+  const anchor=await readTrustedCheckpoint(ledgerId);
+  need(anchor!==null&&anchor!==undefined,'independent checkpoint unavailable');
+  if(initialize){verifyCheckpoint([],{ledgerId,verificationKey,inspectorKey,checkpoint:anchor});need(anchor.sequence===0,'initialization requires genesis')}
+  const flags=constants.O_RDWR|constants.O_APPEND|constants.O_NOFOLLOW|(initialize?constants.O_CREAT|constants.O_EXCL:0);
+  file=await open(filePath,flags,0o600);
+  const st=await file.stat();need(st.isFile()&&(st.mode&0o077)===0&&st.nlink===1,'private regular journal required');
+  let expectedSize=st.size;
+  async function checkFile(){
+   const current=await file.stat(),entry=await lstat(filePath);
+   need(current.nlink===1&&entry.isFile()&&!entry.isSymbolicLink()&&entry.nlink===1&&entry.dev===current.dev&&entry.ino===current.ino&&current.size===expectedSize&&entry.size===expectedSize,'journal removed, replaced or truncated');
+  }
   const raw=await file.readFile({encoding:'utf8'});
   need(!raw.length||raw.endsWith('\n'),'incomplete journal tail');
   const records=raw.length?raw.slice(0,-1).split('\n').map(s=>JSON.parse(s)):[];
   let state=verifyJournal(records,{ledgerId,verificationKey});
-  if(records.length||checkpoint!==undefined){need(checkpoint!==undefined,'independent checkpoint required on reopen');verifyCheckpoint(records,{ledgerId,verificationKey,inspectorKey,checkpoint})}
+  verifyCheckpoint(records,{ledgerId,verificationKey,inspectorKey,checkpoint:anchor});
+  await checkFile();
   const seen=new Set(records.map(r=>r.operationId));
   const dir=await open(directory,'r');try{await dir.sync()}finally{await dir.close()}
   let pending=Promise.resolve(),failure=null,closing=false;
@@ -89,7 +104,12 @@ export async function openJournal({directory,ledgerId,signingKey,verificationKey
     if(failure)throw failure;
     need(!seen.has(data.operationId),'duplicate operation id');
     const r=createRecord(data,ledgerId,state.sequence+1,state.head,signingKey);
-    try{await file.writeFile(JSON.stringify(r)+'\n','utf8');await file.sync()}catch(e){failure=e;throw e}
+    try{
+     await checkFile();
+     const line=JSON.stringify(r)+'\n';
+     await file.writeFile(line,'utf8');await file.sync();
+     expectedSize+=Buffer.byteLength(line,'utf8');await checkFile();
+    }catch(e){failure=e;throw e}
     seen.add(r.operationId);state={ledgerId,sequence:r.sequence,head:r.hash};return r;
    });
    pending=work.catch(()=>{});return work;
@@ -97,7 +117,7 @@ export async function openJournal({directory,ledgerId,signingKey,verificationKey
   return Object.freeze({append,async close(){
    need(!closing,'journal already closing');closing=true;await pending;
    // Do not release a potentially inconsistent writer after a failed durable write.
-   try{await file.close()}finally{await lock.close()}
+   try{if(!failure){try{await checkFile()}catch(e){failure=e}}await file.close()}finally{await lock.close()}
    if(failure)throw failure;
    await unlink(lockPath);
   }});
