@@ -55,15 +55,21 @@ class Ledger:
                 if count>=rl or total+amount>tl: return None
             c.execute('INSERT INTO requests VALUES(?,?,?,?,?)',(rid,p.name,now,amount,'reserved'))
         return rid
-    def settle(self,p,rid,usage=None,status='ok'):
+    def settle(self,p,rid,usage=None,status='ok',block_reason=None,block_seconds=86400):
         with self.tx() as c:
             row=c.execute('SELECT tokens FROM requests WHERE id=? AND p=?',(rid,p.name)).fetchone()
             if not row: return
-            if type(usage) is int and usage>=0:
-                if usage>row[0]:
-                    self._block(c,p,86400,'token_estimate_exceeded')
+            if type(usage) is int and usage>row[0]:
+                self._block(c,p,86400,'token_estimate_exceeded')
+            # Keep the original reservation for impossible values. A single
+            # enormous integer must never poison the sum of ledger entries.
+            if type(usage) is int and 0<=usage<=p.tpd:
                 c.execute('UPDATE requests SET tokens=?,status=? WHERE id=?',(usage,status,rid))
-            else: c.execute('UPDATE requests SET status=? WHERE id=?',(status,rid))
+            else:
+                c.execute('UPDATE requests SET status=? WHERE id=?',(status,rid))
+            # Accounting and the guard transition commit in the same transaction.
+            if block_reason is not None:
+                self._block(c,p,block_seconds,block_reason)
     def _block(self,c,p,seconds,reason):
         c.execute('INSERT INTO blocks VALUES(?,?,?) ON CONFLICT(p) DO UPDATE SET until=MAX(blocks.until,excluded.until),reason=excluded.reason',(p.name,self.clock()+seconds,reason))
     def block(self,p,seconds,reason):
@@ -205,12 +211,10 @@ class Router:
                 if p==GEMMA:
                     cost=u.get('cost')
                     if type(cost) not in (int,float) or cost!=0 or result.get('model')!=p.model:
-                        self.ledger.settle(p,rid,status='cost_unverified')
-                        self.ledger.block(p,86400*3650,'cost_or_model_not_verified')
+                        self.ledger.settle(p,rid,status='cost_unverified',block_reason='cost_or_model_not_verified',block_seconds=86400*3650)
                         raise RouterError('budget_guard_triggered')
                 if p!=GEMMA and result.get('model')!=p.model:
-                    self.ledger.settle(p,rid,status='model_unverified')
-                    self.ledger.block(p,86400,'model_unverified')
+                    self.ledger.settle(p,rid,status='model_unverified',block_reason='model_unverified')
                     raise RouterError('budget_guard_triggered')
                 try: choice=result['choices'][0]; content=choice['message']['content']
                 except (KeyError,IndexError,TypeError): raise UpstreamError(502) from None
@@ -219,24 +223,23 @@ class Router:
                 usage=u.get('total_tokens')
                 # A response cannot be accepted as evidence if accounting is invalid.
                 if type(usage) is not int or usage<=0 or usage>reserve:
-                    # SQLite INTEGER is signed 64-bit; keep the reservation if the
-                    # upstream value is unrepresentable or otherwise untrustworthy.
-                    accounted=usage if type(usage) is int and 0<usage<=2**63-1 else None
-                    self.ledger.settle(p,rid,accounted,status='usage_unverified')
-                    self.ledger.block(p,86400,'token_estimate_exceeded' if type(usage) is int and usage>reserve else 'usage_unverified')
+                    # Usage above the entire daily budget cannot be safely
+                    # accounted as a trustworthy measurement.
+                    accounted=usage if type(usage) is int and 0<usage<=p.tpd else None
+                    self.ledger.settle(p,rid,accounted,status='usage_unverified',
+                        block_reason='token_estimate_exceeded' if type(usage) is int and usage>reserve else 'usage_unverified')
                     raise RouterError('budget_guard_triggered')
                 self.ledger.settle(p,rid,usage,status='ok')
                 return {'provider':p.name,'model':p.model,'text':content,'usage_tokens':usage if type(usage) is int and usage>=0 else None,'truncated':choice.get('finish_reason')=='length','requires_review':True,'attempted':attempted}
             except RouterError as e:
                 if e.code in ('billing_unverified','anonymous_credentials_forbidden','missing_credentials'):
-                    self.ledger.settle(p,rid,status='preflight_denied')
-                    self.ledger.block(p,86400,'preflight_denied')
+                    self.ledger.settle(p,rid,status='preflight_denied',block_reason='preflight_denied')
                 raise
             except UpstreamError as e:
-                self.ledger.settle(p,rid,status='upstream_error')
-                if e.status in (401,402,403): self.ledger.block(p,86400,'auth_or_billing')
-                elif e.status==429: self.ledger.block(p,max(60,min(86400,e.delay)),'rate_limit')
-                else: self.ledger.block(p,60,'upstream_error')
+                if e.status in (401,402,403): seconds,reason=86400,'auth_or_billing'
+                elif e.status==429: seconds,reason=max(60,min(86400,e.delay)),'rate_limit'
+                else: seconds,reason=60,'upstream_error'
+                self.ledger.settle(p,rid,status='upstream_error',block_reason=reason,block_seconds=seconds)
         raise RouterError('no_free_route_available')
 
 

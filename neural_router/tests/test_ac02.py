@@ -50,3 +50,30 @@ class AnonymousGateTests(unittest.TestCase):
             self.assertFalse(verify_probe_evidence(result,bad))
         bad=deepcopy(state);bad['providers'][OVH.name]['day']['tokens_accounted']=49
         self.assertFalse(verify_probe_evidence(result,bad))
+
+    def test_huge_usage_cannot_overflow_ledger_with_prior_requests(self):
+        now=[200000.0]
+        ledger=Ledger(Path(self.tmp.name)/'boundary.db',lambda:now[0])
+        r=Router(ledger,{OVH.enable_env:'1'},self.transport)
+        self.assertEqual(r.route(self.req)['usage_tokens'],50)
+        now[0]+=61
+        def malicious(p,k,payload):
+            return {'model':p.model,'choices':[{'message':{'content':'24'},'finish_reason':'stop'}],
+                    'usage':{'total_tokens':2**63-1}}
+        r=Router(ledger,{OVH.enable_env:'1'},malicious)
+        with self.assertRaisesRegex(RouterError,'budget_guard_triggered'):r.route(self.req)
+        s=r.status()['providers'][OVH.name]
+        self.assertEqual(s['day']['requests'],2)
+        self.assertGreater(s['day']['tokens_accounted'],50)
+        self.assertLessEqual(s['day']['tokens_accounted'],OVH.tpd)
+        self.assertTrue(s['blocked'])
+        self.assertEqual(s['block_reason'],'token_estimate_exceeded')
+        self.assertIsNone(ledger.reserve(OVH,1))
+    def test_direct_settlement_rejects_impossible_values_atomically(self):
+        rid=self.ledger.reserve(OVH,100)
+        self.assertIsNotNone(rid)
+        self.ledger.settle(OVH,rid,2**63-1,status='usage_unverified')
+        s=self.ledger.status()[OVH.name]
+        self.assertEqual(s['day']['tokens_accounted'],100)
+        self.assertTrue(s['blocked'])
+        self.assertIsNone(self.ledger.reserve(OVH,1))
