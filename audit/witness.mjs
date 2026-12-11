@@ -92,3 +92,39 @@ export async function openReplicatedJournal({directory,ledgerId,signingKey,verif
   }
  });
 }
+
+// Strict mode: the third witness is a separately provisioned rollback anchor.
+// Do not derive its key, directory, or endpoint from either replica or request data.
+function verifyIndependentSet({replicas,anchor,pinnedAnchorKey},context){
+ const [a,b]=verifyPair(replicas,context);
+ need(anchor&&pinnedAnchorKey?.type==='public'&&pinnedAnchorKey.asymmetricKeyType==='ed25519','independent third anchor required');
+ need(keyBytes(anchor.inspectorKey)===keyBytes(pinnedAnchorKey),'third anchor key mismatch');
+ const all=[a,b,anchor];
+ need(new Set(all.map(w=>w.directory)).size===3&&new Set(all.map(w=>keyBytes(w.inspectorKey))).size===3&&anchor.ledgerId===context.ledgerId&&keyBytes(anchor.verificationKey)===keyBytes(context.verificationKey)&&keyBytes(anchor.inspectorKey)!==keyBytes(context.verificationKey),'third anchor isolation configuration invalid');
+ return all;
+}
+export function readAnchoredHistory(config,context){
+ const all=verifyIndependentSet(config,context),snapshots=all.map(w=>w.snapshot());
+ for(let i=0;i<all.length;i++){
+  const s=snapshots[i],state=verifyCheckpoint(s.records,{...context,inspectorKey:all[i].inspectorKey,checkpoint:s.checkpoint});
+  need(state.unanchored===0,'anchor incomplete history');
+ }
+ need(snapshots.every(s=>same(s.checkpoint,snapshots[2].checkpoint)),'independent anchor disagreement: possible coordinated rollback or interrupted commit');
+ return Object.freeze({checkpoint:Object.freeze(snapshots[2].checkpoint),records:Object.freeze(snapshots[2].records.map(Object.freeze))});
+}
+export async function openAnchoredJournal({directory,ledgerId,signingKey,verificationKey,replicas,anchor,pinnedAnchorKey,initialize=false}){
+ const context={ledgerId,verificationKey},config={replicas:Object.freeze([...replicas]),anchor,pinnedAnchorKey},all=verifyIndependentSet(config,context);
+ need(!all.some(w=>w.directory===realpathSync(directory)),'writer must use separate directory');
+ return openJournal({directory,ledgerId,signingKey,verificationKey,initialize,
+  inspectorKey:pinnedAnchorKey,requireFullyAnchored:true,
+  readTrustedCheckpoint:async()=>readAnchoredHistory(config,context).checkpoint,
+  commitRecord:async record=>{
+   // Advance the independent anchor FIRST. A crash may leave it ahead,
+   // but must never permit acknowledged operations without this anchor.
+   for(const w of [all[2],all[0],all[1]]){
+    const c=await w.append(record);
+    verifyCheckpointHead(c,{ledgerId,sequence:record.sequence,head:record.hash,inspectorKey:w.inspectorKey});
+   }
+  }
+ });
+}
