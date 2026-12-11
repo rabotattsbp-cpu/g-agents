@@ -1,0 +1,26 @@
+name: G Sandbox 0.1
+on:
+  pull_request:
+    paths:
+      - 'sandbox/**'
+      - '.github/workflows/g-sandbox.yml'
+permissions:
+  contents: read
+jobs:
+  sandbox:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - name: Resolve public test image
+        run: |
+          docker pull python:3.12-slim
+          echo "G_SANDBOX_IMAGE_ID=$(docker image inspect python:3.12-slim --format '{{.Id}}')" >> "$GITHUB_ENV"
+          docker image inspect python:3.12-slim --format '{{json .RepoDigests}}'
+      - run: python3 -m unittest sandbox.test_core -v
