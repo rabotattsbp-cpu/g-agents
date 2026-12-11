@@ -47,7 +47,14 @@ test('independent anchor failure prevents acknowledgement and poisons writer',as
  assert.equal(f.witnesses[1].snapshot().records.length,0);
  await assert.rejects(j.append(op(2)));await assert.rejects(j.close());
  f.witnesses[0].close();f.witnesses[1].close();
- const w=f.create(false);await assert.rejects(f.open(w),/unanchored journal suffix/);w.forEach(x=>x.close());
+ const w=f.create(false);await assert.rejects(f.open(w),/EEXIST/);
+ // Test-only authorized recovery: writer.close() completed and no writer remains.
+ // Preserve synthetic evidence before removing the retained crash lock.
+ const lock=join(f.dirs[0],'writer.lock');
+ await copyFile(lock,join(f.root,'retained-lock-evidence'));
+ await copyFile(join(f.dirs[0],'journal.ndjson'),join(f.root,'unanchored-evidence'));
+ await unlink(lock);
+ await assert.rejects(f.open(w),/unanchored journal suffix/);w.forEach(x=>x.close());
 });
 test('interrupted replica commit leaves independent anchor ahead, no acknowledgement and no silent rollback',async t=>{
  const f=await fixture(t),j=await f.open(f.witnesses,true);
