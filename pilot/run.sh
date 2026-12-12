@@ -36,8 +36,5 @@ test "$pid" -gt 1
 test "$(sudo -n nsenter -t "$pid" -n -- ip -o link show | wc -l)" -eq 1
 test -z "$(sudo -n nsenter -t "$pid" -n -- ip route show)"
 for i in $(seq 1 30); do if sudo -n nsenter -t "$pid" -n -- curl -fsS --max-time 2 http://127.0.0.1:11434/api/version; then break; fi; sleep 2; done
-proposal="$RUNNER_TEMP/pilot-proposal.json"
-sudo -n nsenter -t "$pid" -n -- setpriv --reuid "$(id -u)" --regid "$(id -g)" --init-groups -- env -i PATH=/usr/bin:/bin LANG=C.UTF-8 /usr/bin/python3 -m pilot.infer "$proposal"
-docker rm -f g-pilot-model
-python3 -m pilot.run "$proposal"
+python3 -m pilot.session "$pid"
 test -z "$(docker ps -aq --filter name=g-sandbox-)"
