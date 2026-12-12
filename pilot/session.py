@@ -1,5 +1,5 @@
 """All pilot model calls and gateway actions require G Audit acknowledgements."""
-import json,os,subprocess,sys,tempfile
+import contextlib,io,json,os,subprocess,sys,tempfile
 from pathlib import Path
 from .audit_client import AuditSession
 from .infer import run as infer
@@ -19,8 +19,14 @@ def main(pid):
         try:
             infer(proposal,request_model)
             subprocess.run(["docker","rm","-f","g-pilot-model"],check=True,stdout=subprocess.DEVNULL)
-            audit.invoke("pilot.development",{"task":"calendar-search"},lambda:run(proposal,audit))
+            output=io.StringIO()
+            def develop():
+                with contextlib.redirect_stdout(output):
+                    run(proposal,audit)
+                return {"verifiedOutput":output.getvalue()}
+            audit.invoke("pilot.development",{"task":"calendar-search"},develop)
             state=audit.finish()
+            print(output.getvalue(),end="",flush=True)
             print("PILOT_AUDIT_OK sequence="+str(state["sequence"])+" head="+state["head"]+" copies=4",flush=True)
         finally:
             if not audit.closed:audit.abort()
