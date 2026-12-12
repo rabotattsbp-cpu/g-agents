@@ -59,24 +59,30 @@ def parse_mapping(content):
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs): return None
 
-def run(path,task="mapping"):
+def request_local(data):
+    """Low-level isolated worker; trusted controller audits each request."""
+    opener=urllib.request.build_opener(NoRedirect(),urllib.request.ProxyHandler({}))
+    req=urllib.request.Request("http://127.0.0.1:11434/api/chat",data=json.dumps(data).encode(),headers={"Content-Type":"application/json"})
+    try:
+        with opener.open(req,timeout=100) as response:
+            raw=response.read(65537)
+    except (OSError,urllib.error.URLError,http.client.HTTPException) as e:
+        print("MODEL_TRANSPORT_FAILURE type="+type(e).__name__,flush=True)
+        raise RuntimeError("local inference transport failed") from None
+    if len(raw)>65536: raise ValueError("response limit")
+    r=json.loads(raw,object_pairs_hook=exact_pairs)
+    return r
+
+def run(path,task="mapping",request_model=None):
+    if not callable(request_model):raise PermissionError("audited model transport required")
     from . import time_search
     if task not in ("mapping","time_search"):raise ValueError("unknown task")
     task_prompt,task_schema=(PROMPT,SCHEMA) if task=="mapping" else (time_search.PROMPT,time_search.SCHEMA)
-    opener=urllib.request.build_opener(NoRedirect(),urllib.request.ProxyHandler({}))
     feedback=""
     for attempt in range(1,3):
         prompt=task_prompt+feedback+((" Return a JSON object with exactly two single Cyrillic characters." if task=="mapping" else " Return exactly two distinct field names.") if attempt==2 else "")
         data={"model":MODEL,"stream":False,"format":task_schema,"options":{"temperature":0,"num_predict":128,"num_ctx":1024,"num_thread":2},"messages":[{"role":"system","content":"You are a developer adviser. Output data only, no tools or commands."},{"role":"user","content":prompt}]}
-        req=urllib.request.Request("http://127.0.0.1:11434/api/chat",data=json.dumps(data).encode(),headers={"Content-Type":"application/json"})
-        try:
-            with opener.open(req,timeout=100) as response:
-                raw=response.read(65537)
-        except (OSError,urllib.error.URLError,http.client.HTTPException) as e:
-            print("MODEL_TRANSPORT_FAILURE type="+type(e).__name__,flush=True)
-            raise RuntimeError("local inference transport failed") from None
-        if len(raw)>65536: raise ValueError("response limit")
-        r=json.loads(raw,object_pairs_hook=exact_pairs)
+        r=request_model(task,attempt,data)
         if not (r["model"]==MODEL and r["done"] is True and r["message"]["role"]=="assistant" and not r["message"].get("tool_calls")):
             raise ValueError("response provenance")
         if not (type(r["eval_count"]) is int and 0<r["eval_count"]<=128 and type(r["prompt_eval_count"]) is int and 0<r["prompt_eval_count"]<=1024):
@@ -95,4 +101,8 @@ def run(path,task="mapping"):
         with Path(path).open("x",encoding="utf-8") as f:json.dump(proposal,f,ensure_ascii=False)
         return
     raise RuntimeError("model did not generate admissible proposal")
-if __name__=="__main__":run(*sys.argv[1:])
+if __name__=="__main__":
+    if sys.argv[1:]!=["--worker"]:raise PermissionError("use audited pilot session")
+    raw=sys.stdin.buffer.read(16385)
+    if len(raw)>16384:raise ValueError("worker request limit")
+    print(json.dumps(request_local(json.loads(raw,object_pairs_hook=exact_pairs)),ensure_ascii=False))

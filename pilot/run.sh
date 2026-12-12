@@ -38,10 +38,12 @@ test -z "$(sudo -n nsenter -t "$pid" -n -- ip route show)"
 for i in $(seq 1 30); do if sudo -n nsenter -t "$pid" -n -- curl -fsS --max-time 2 http://127.0.0.1:11434/api/version; then break; fi; sleep 2; done
 sudo -n nsenter -t "$pid" -n -- curl -fsS --max-time 3 http://127.0.0.1:11434/api/version
 # Controller executes only the fixed approved task graph; model receives no grant.
-if ! python3 -m pilot.team "$pid" "$RUNNER_TEMP/pilot-team"; then
+export G_PILOT_EVIDENCE_DIR="$RUNNER_TEMP/g-pilot-evidence-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+if ! python3 -m pilot.session "$pid"; then
   docker inspect g-pilot-model --format 'PILOT_MODEL_STATE running={{.State.Running}} oom={{.State.OOMKilled}} exit={{.State.ExitCode}}'
   docker logs --tail 30 g-pilot-model 2>&1 || true
   exit 1
 fi
 docker rm -f g-pilot-model
+node pilot/export_evidence.mjs "$G_PILOT_EVIDENCE_DIR"
 test -z "$(docker ps -aq --filter name=g-sandbox-)"
