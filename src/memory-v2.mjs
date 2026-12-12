@@ -4,6 +4,7 @@ import {lstatSync,openSync,closeSync,constants} from "node:fs";
 import {isAbsolute,join} from "node:path";
 import {retrieveExperience} from "./experience.mjs";
 import {cleanStart,cleanAttempt} from "./experiment-memory.mjs";
+import {cleanPilotEvidence,pilotView} from "./pilot-evidence.mjs";
 
 const MAX=256, MAX_BYTES=1024*1024;
 const schema="CREATE TABLE memory (id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL) STRICT";
@@ -33,12 +34,22 @@ function canonicalHistory(h){
  return {state:"HISTORICAL_COMPLETE",identity,attempts,result:h.result};
 }
 function canonicalSnapshot(v){
- need(exact(v,["schema","revision","records"])&&v.schema===2&&dense(v.records,MAX)&&v.revision===v.records.length,"invalid memory snapshot");
+ const legacy=v?.schema===2;
+ need((legacy?exact(v,["schema","revision","records"]):v?.schema===3&&exact(v,["schema","revision","records","pilotRecords"]))&&dense(v.records,MAX),"invalid memory snapshot");
+ const pilotRecords=legacy?[]:v.pilotRecords;
+ need(dense(pilotRecords,MAX)&&v.records.length+pilotRecords.length<=MAX&&v.revision===v.records.length+pilotRecords.length,"invalid memory capacity");
  const seen=new Set(),records=v.records.map(r=>{
   need(exact(r,["id","history"])&&idOK(r.id)&&!seen.has(r.id),"invalid or duplicate memory identity");seen.add(r.id);
   return {id:r.id,history:canonicalHistory(r.history)};
  });
- return {schema:2,revision:records.length,records};
+ const scopes=new Set();
+ const pilots=pilotRecords.map(r=>{
+  need(exact(r,["id","evidence"])&&idOK(r.id)&&!seen.has(r.id),"invalid or duplicate pilot identity");seen.add(r.id);
+  const evidence=cleanPilotEvidence(r.evidence),scope=JSON.stringify(evidence.identity);
+  need(!scopes.has(scope),"duplicate pilot scope");scopes.add(scope);
+  return {id:r.id,evidence};
+ });
+ return legacy?{schema:2,revision:records.length,records}:{schema:3,revision:records.length+pilots.length,records,pilotRecords:pilots};
 }
 function tag(h){
  const kind=h.result==="EXPERIMENT_PASSED"?(h.attempts.length===1?"firstpass":"repaired"):h.result==="BLOCKED"?"blocked":"failed";
@@ -97,9 +108,25 @@ export function openMemoryV2({root,key,create=false}){
   need(idOK(id)&&source&&typeof source.recover==="function","trusted history source required");
   const history=canonicalHistory(source.recover(id));
   return transact(v=>{
-   need(v.records.length<MAX&&!v.records.some(r=>r.id===id),"duplicate or full memory");
+   need(v.revision<MAX&&!v.records.some(r=>r.id===id)&&!(v.pilotRecords??[]).some(r=>r.id===id),"duplicate or full memory");
    v.records.push({id,history});v.revision++;write(v);return freeze({id,revision:v.revision,authority:false});
   });
+ }
+ // Only a trusted controller may import completed receipts. Authentication
+ // protects storage, not external execution provenance; never expose to models.
+ function importPilotEvidence({source,id}){
+  need(idOK(id)&&source&&typeof source.recoverPilot==="function","trusted pilot source required");
+  const evidence=cleanPilotEvidence(source.recoverPilot(id));
+  return transact(v=>{
+   const pilots=v.pilotRecords??[],scope=JSON.stringify(evidence.identity);
+   need(v.revision<MAX&&!v.records.some(r=>r.id===id)&&!pilots.some(r=>r.id===id||JSON.stringify(r.evidence.identity)===scope),"duplicate or full pilot memory");
+   write({schema:3,revision:v.revision+1,records:v.records,pilotRecords:[...pilots,{id,evidence}]});
+   return freeze({id,revision:v.revision+1,authority:false});
+  });
+ }
+ function sharePilotEvidence(input){
+  const v=read();
+  return freeze({...pilotView(v.pilotRecords??[],input),revision:v.revision});
  }
  function recover(id){
   need(idOK(id),"invalid memory identity");
@@ -135,5 +162,5 @@ export function openMemoryV2({root,key,create=false}){
   return transact(v=>{need(v.revision===0,"restore requires empty memory");write(restored);return freeze({revision:restored.revision,authority:false})});
  }
  function close(){if(!closed){db.close();closed=true;secret.fill(0)}}
- return Object.freeze({importHistory,recover,search,knowledgeCases,exportBackup,restoreBackup,close,status:()=>freeze({revision:read().revision,capacity:MAX,authority:false})});
+ return Object.freeze({importHistory,importPilotEvidence,sharePilotEvidence,recover,search,knowledgeCases,exportBackup,restoreBackup,close,status:()=>freeze({revision:read().revision,capacity:MAX,authority:false})});
 }
