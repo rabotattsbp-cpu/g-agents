@@ -31,7 +31,7 @@ jobs:
           fetch-depth: 1
       - run: node --version && node --test audit/*.test.mjs
       - run: python3 -m py_compile pilot/*.py
-      - run: python3 -m unittest pilot.test_infer pilot.test_audit_client backup.test_core backup.test_recovery -v
+      - run: python3 -m unittest pilot.test_infer pilot.test_audit_client pilot.test_retention_lab backup.test_core backup.test_recovery -v
       - env:
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
           G_PILOT_CALENDAR_SOURCE: ${{ github.workspace }}/public-calendar
