@@ -1,0 +1,28 @@
+name: G Agents AC-03 offline Qwen quality
+on:
+  pull_request:
+    paths:
+      - 'scripts/offline-quality.*'
+      - 'test/offline-quality.test.mjs'
+      - '.github/workflows/offline-quality-ac03.yml'
+permissions:
+  contents: read
+jobs:
+  offline-quality:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      G_CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - run: node --test test/offline-quality.test.mjs
+      - run: bash scripts/offline-quality.sh
+      - name: Cleanup
+        if: always()
+        run: |
+          docker rm -fv g-engine-lab g-engine-fetch 2>/dev/null || true
+          docker volume rm g-engine-weights 2>/dev/null || true
