@@ -45,6 +45,31 @@ assert.deepEqual(ids(modified,'2026-12-11'),['a','b','c','d','e']);
 assert.deepEqual(modified.monthGrid(2026,12),original.monthGrid(2026,12));
 console.log(JSON.stringify({kind:'candidate',candidate,baseline:'FAIL_EXPECTED',checks:11}));
 """
+INDEPENDENT=r"""
+// Independent test process receives only controller-validated candidate and public original.
+import assert from 'node:assert/strict';
+import {searchEvents as search} from './candidate.mjs';
+import {searchEvents as oldSearch} from './core.mjs';
+const normalize=s=>Array.from(s.toLocaleLowerCase("ru"),c=>c==="ё"?"е":c).join("");
+const letters=[..."абвгдеёжзийклмнопрстуфхцчшщъыьэюя"];
+const base={date:"2026-12-11",start:"10:00",end:"11:00",note:"",allDay:false,category:"work"};
+let checks=0;
+for(let i=0;i<letters.length;i++){
+ for(let j=0;j<letters.length;j++){
+  const title="zz"+letters[i].toUpperCase()+letters[j]+"zz";
+  const event={...base,id:"probe",title};
+  const query="ZZ"+normalize(letters[i]+letters[j]).toUpperCase()+"ZZ";
+  assert.equal(search([event],query).length,1);
+  assert.equal(search([event],query+"x").length,0);
+  checks+=2;
+ }
+}
+const event={...base,id:"yo",title:"Ёж и ёлка"};
+assert.equal(oldSearch([event],"еж и елка").length,0);
+assert.equal(search([event],"еж и елка").length,1);
+assert.equal(search([event],"ёж и ёлка","personal").length,0);
+console.log("INDEPENDENT_CHECKS="+(checks+3));
+"""
 def run(proposal_path):
     source=Path(os.environ["G_PILOT_CALENDAR_SOURCE"]).resolve()
     assert git(source,"rev-parse","HEAD").decode().strip()==ORIGIN
@@ -91,6 +116,16 @@ def run(proposal_path):
         new='const normalizeSearchText=s=>'+proposal["expression"]+';\nexport function searchEvents(events,query,category="all"){const q=normalizeSearchText(query.trim());'
         expected=original.replace(old,new).replace('s.toLocaleLowerCase("ru").includes(q)','normalizeSearchText(s).includes(q)')
         assert observation["candidate"]==expected
+        independent=root/"independent";independent.mkdir(mode=0o700)
+        (independent/"core.mjs").write_text(original)
+        (independent/"candidate.mjs").write_text(expected)
+        (independent/"review.mjs").write_text(INDEPENDENT)
+        review=Grant("calendar-search-review","inspector",independent,digest_tree(independent),os.environ["G_PILOT_NODE_ID"],("node","review.mjs"),int(time.time())+120,30)
+        reviewer=Gateway(controller,[g,review])
+        report=reviewer.execute("inspector",{"action":"sandbox.run","task":review.task})
+        assert report["state"]=="finished",report["result"]["output"][:2000]
+        assert report["result"]["output"].strip()=="INDEPENDENT_CHECKS=2181",report
+        print("PILOT_INDEPENDENT_OK checks=2181",flush=True)
         assert (app/"core.mjs").read_text()==original and sha(archive)==backup["sha256"]
         assert not git(restored,"status","--porcelain")
         try:gateway.execute("developer",{"action":"sandbox.run","task":g.task})
