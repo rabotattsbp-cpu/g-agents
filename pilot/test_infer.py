@@ -53,3 +53,34 @@ class PlanTests(unittest.TestCase):
                 self.assertEqual(valid_task_expression(expression),source=="yo" and target=="ye")
         self.assertFalse(valid_task_expression('s.toLocaleLowerCase("ru").replaceAll("ё","е");process.exit(0)'))
 
+
+class CombinedTests(unittest.TestCase):
+    def setUp(self):
+        from . import combined_search
+        self.c=combined_search
+        self.good={"mapping":{"expression":'s.toLocaleLowerCase("ru").replaceAll("ё","е")'},"time_search":{"first":"start","second":"end"}}
+    def test_combine_exact_changes_and_preserve_order(self):
+        from . import time_search
+        original=self.c.OLD+time_search.OLD+self.c.OLD_FIELD+";}"
+        changed=self.c.patch(original,self.good)
+        self.assertIn(self.good["mapping"]["expression"],changed)
+        self.assertIn(',e.start??"",e.end??""]',changed)
+        reverse={**self.good,"time_search":{"first":"end","second":"start"}}
+        self.assertIn(',e.end??"",e.start??""]',self.c.patch(original,reverse))
+        for stale in (original+self.c.OLD, original.replace(self.c.OLD_FIELD,"absent")):
+            with self.assertRaises(ValueError):self.c.patch(stale,self.good)
+    def test_reject_wrong_semantics_and_authority(self):
+        for bad in ({**self.good,"approve":True},{**self.good,"mapping":{"expression":'s.toLocaleLowerCase("ru").replaceAll("е","ё")'}},{**self.good,"time_search":{"first":"title","second":"date"}},{**self.good,"time_search":{"first":"start","second":"start"}}):
+            with self.assertRaises(ValueError):self.c.parse(json.dumps(bad))
+        with self.assertRaises(ValueError):self.c.parse('{"mapping":{},"mapping":{},"time_search":{}}')
+    def test_compose_real_files_without_overwrite(self):
+        from pathlib import Path
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);m=root/"m.json";t=root/"t.json";o=root/"o.json"
+            m.write_text(json.dumps(self.good["mapping"]));t.write_text(json.dumps(self.good["time_search"]))
+            self.c.compose(m,t,o)
+            self.assertEqual(self.c.parse(o.read_text()),self.good)
+            with self.assertRaises(FileExistsError):self.c.compose(m,t,o)
+            t.write_text("x"*4097)
+            with self.assertRaises(ValueError):self.c.compose(m,t,root/"bad.json")

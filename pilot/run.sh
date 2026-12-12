@@ -51,5 +51,11 @@ for task in mapping time_search; do
   fi
 done
 docker rm -f g-pilot-model
+# Both isolated tasks must succeed before composing their actual model outputs.
+if [ "$failed" -eq 0 ]; then
+  combined="$RUNNER_TEMP/pilot-proposal-combined.json"
+  python3 -m pilot.combined_search "$RUNNER_TEMP/pilot-proposal-mapping.json" "$RUNNER_TEMP/pilot-proposal-time_search.json" "$combined"
+  python3 -m pilot.run "$combined" combined || failed=1
+fi
 test -z "$(docker ps -aq --filter name=g-sandbox-)"
 exit "$failed"
