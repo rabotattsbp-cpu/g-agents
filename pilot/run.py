@@ -7,7 +7,9 @@ from backup.core import create_backup,git,command,sha
 from backup.recovery import restore_backup
 from backup.calendar_recovery_drill import ORIGIN,ASSETS
 from gateway.core import Gateway,Grant,digest_tree
-from .infer import valid_task_expression
+from .infer import valid_task_expression,exact_pairs
+from . import time_search,combined_search
+from .team import ROLES,digest
 
 DRIVER=r"""
 import fs from 'node:fs';
@@ -75,11 +77,21 @@ assert.equal(search([event],"еж и елка").length,1);
 assert.equal(search([event],"ёж и ёлка","personal").length,0);
 console.log("INDEPENDENT_CHECKS="+(checks+10));
 """
-def run(proposal_path):
+def run(proposal_path,task="mapping"):
+    if task not in ("mapping","time_search","combined"):raise ValueError("unknown pilot task")
     source=Path(os.environ["G_PILOT_CALENDAR_SOURCE"]).resolve()
     assert git(source,"rev-parse","HEAD").decode().strip()==ORIGIN
-    proposal=json.loads(Path(proposal_path).read_text())
-    assert set(proposal)=={"expression"} and valid_task_expression(proposal["expression"])
+    proposal=json.loads(Path(proposal_path).read_text(),object_pairs_hook=exact_pairs)
+    if task=="mapping":
+        assert type(proposal) is dict and set(proposal)=={"expression"} and valid_task_expression(proposal["expression"])
+    elif task=="time_search":
+        assert time_search.validate(proposal)
+    else:
+        assert combined_search.validate(proposal)
+    expected_checks={"mapping":11,"time_search":14,"combined":combined_search.CHECKS}[task]
+    drivers={"mapping":DRIVER,"time_search":time_search.DRIVER,"combined":combined_search.DRIVER}
+    reviews={"mapping":INDEPENDENT,"time_search":time_search.INDEPENDENT,"combined":combined_search.INDEPENDENT}
+    task_id={"mapping":"calendar-search","time_search":"calendar-time-search","combined":"calendar-combined-search"}[task]
     with tempfile.TemporaryDirectory(prefix="g-pilot-") as tmp:
         root=Path(tmp);repo=root/"source";repo.mkdir();app=repo/"calendar";app.mkdir()
         for name,blob in ASSETS.items():
@@ -104,39 +116,61 @@ def run(proposal_path):
         print("PILOT_BACKUP_RECOVERY_OK assets="+str(len(ASSETS)),flush=True)
         export=root/"approved";shutil.copytree(app,export)
         (export/"proposal.json").write_text(json.dumps(proposal,ensure_ascii=False))
-        (export/"driver.mjs").write_text(DRIVER)
+        (export/"driver.mjs").write_text(drivers[task])
         controller=root/"controller";controller.mkdir(mode=0o700)
-        g=Grant("calendar-search","developer",export,digest_tree(export),os.environ["G_PILOT_NODE_ID"],("node","driver.mjs"),int(time.time())+120,30)
+        actor=ROLES[task]
+        g=Grant(task_id,actor,export,digest_tree(export),os.environ["G_PILOT_NODE_ID"],("node","driver.mjs"),int(time.time())+120,30)
         gateway=Gateway(controller,[g],initialize=True)
-        for actor,request in [("developer",{"action":"main.write","task":g.task}),("inspector",{"action":"sandbox.run","task":g.task})]:
-            try:gateway.execute(actor,request)
+        denials=[(actor,{"action":"main.write","task":g.task}),("inspector",{"action":"sandbox.run","task":g.task})]
+        denials.extend((other,{"action":"sandbox.run","task":g.task}) for other in ROLES.values() if other!=actor)
+        for denied_actor,request in denials:
+            try:gateway.execute(denied_actor,request)
             except PermissionError:pass
             else:raise AssertionError("unauthorized action accepted")
-        result=gateway.execute("developer",{"action":"sandbox.run","task":g.task})
+        result=gateway.execute(actor,{"action":"sandbox.run","task":g.task})
         assert result["state"]=="finished",result["result"]["output"][:2000]
         observation=json.loads(result["result"]["output"])
-        assert observation["kind"]=="candidate" and observation["checks"]==11 and observation["baseline"]=="FAIL_EXPECTED"
+        assert observation["kind"]=="candidate" and observation["checks"]==expected_checks and observation["baseline"]=="FAIL_EXPECTED"
         # Independent controller verifies that only the approved function has changed.
-        old='export function searchEvents(events,query,category="all"){const q=query.trim().toLocaleLowerCase("ru");'
-        new='const normalizeSearchText=s=>'+proposal["expression"]+';\nexport function searchEvents(events,query,category="all"){const q=normalizeSearchText(query.trim());'
-        expected=original.replace(old,new).replace('s.toLocaleLowerCase("ru").includes(q)','normalizeSearchText(s).includes(q)')
+        if task=="mapping":
+            old='export function searchEvents(events,query,category="all"){const q=query.trim().toLocaleLowerCase("ru");'
+            new='const normalizeSearchText=s=>'+proposal["expression"]+';\nexport function searchEvents(events,query,category="all"){const q=normalizeSearchText(query.trim());'
+            expected=original.replace(old,new).replace('s.toLocaleLowerCase("ru").includes(q)','normalizeSearchText(s).includes(q)')
+        elif task=="time_search":
+            assert original.count(time_search.OLD)==1
+            old=time_search.OLD;new=time_search.patch(proposal)
+            expected=original.replace(old,new)
+        else:
+            expected=combined_search.patch(original,proposal)
         assert observation["candidate"]==expected
         independent=root/"independent";independent.mkdir(mode=0o700)
         (independent/"core.mjs").write_text(original)
         (independent/"candidate.mjs").write_text(expected)
-        (independent/"review.mjs").write_text(INDEPENDENT)
-        review=Grant("calendar-search-review","inspector",independent,digest_tree(independent),os.environ["G_PILOT_NODE_ID"],("node","review.mjs"),int(time.time())+120,30)
+        (independent/"review.mjs").write_text(reviews[task])
+        review=Grant(task_id+"-review","inspector",independent,digest_tree(independent),os.environ["G_PILOT_NODE_ID"],("node","review.mjs"),int(time.time())+120,30)
         reviewer=Gateway(controller,[g,review])
+        for other in ROLES.values():
+            try:reviewer.execute(other,{"action":"sandbox.run","task":review.task})
+            except PermissionError:pass
+            else:raise AssertionError("developer accepted as reviewer")
         report=reviewer.execute("inspector",{"action":"sandbox.run","task":review.task})
         assert report["state"]=="finished",report["result"]["output"][:2000]
-        assert report["result"]["output"].strip()=="INDEPENDENT_CHECKS=2188",report
-        print("PILOT_INDEPENDENT_OK checks=2188",flush=True)
+        review_checks={"mapping":2188,"time_search":382,"combined":combined_search.REVIEW_CHECKS}[task]
+        assert report["result"]["output"].strip()=="INDEPENDENT_CHECKS="+str(review_checks),report
+        print("PILOT_INDEPENDENT_OK task="+task+" checks="+str(review_checks),flush=True)
         assert (app/"core.mjs").read_text()==original and sha(archive)==backup["sha256"]
         assert not git(restored,"status","--porcelain")
-        try:gateway.execute("developer",{"action":"sandbox.run","task":g.task})
+        try:gateway.execute(actor,{"action":"sandbox.run","task":g.task})
         except PermissionError:pass
         else:raise AssertionError("replay accepted")
-        print("PILOT_GATEWAY_OK unauthorized=2 replay=1",flush=True)
-        print("PILOT_APP_OK baseline=expected_failure checks=11 original_unchanged=true archive_unchanged=true candidate_sha256="+hashlib.sha256(expected.encode()).hexdigest(),flush=True)
-        print("PILOT_PATCH "+json.dumps({"file":"calendar/core.mjs","origin":ORIGIN,"expression":proposal["expression"],"old":old,"new":new,"old_field":"s.toLocaleLowerCase(\"ru\").includes(q)","new_field":"normalizeSearchText(s).includes(q)"},ensure_ascii=False),flush=True)
-if __name__=="__main__":run(sys.argv[1])
+        print("PILOT_GATEWAY_OK unauthorized=7 replay=1",flush=True)
+        print("PILOT_APP_OK task="+task+" baseline=expected_failure checks="+str(expected_checks)+" original_unchanged=true archive_unchanged=true candidate_sha256="+hashlib.sha256(expected.encode()).hexdigest(),flush=True)
+        patch={"task":task,"file":"calendar/core.mjs","origin":ORIGIN,**proposal}
+        if task=="combined":
+            patch["changes"]=[{"old":a,"new":b} for a,b in combined_search.changes(proposal)]
+        else:
+            patch.update(old=old,new=new)
+        if task=="mapping":patch.update(old_field='s.toLocaleLowerCase("ru").includes(q)',new_field="normalizeSearchText(s).includes(q)")
+        print("PILOT_PATCH "+json.dumps(patch,ensure_ascii=False),flush=True)
+        return {"task":task,"actor":actor,"reviewer":"inspector","proposal_sha256":digest(proposal),"checks":expected_checks,"review_checks":review_checks,"original_unchanged":True,"archive_unchanged":True,"candidate_sha256":hashlib.sha256(expected.encode()).hexdigest()}
+if __name__=="__main__":run(*sys.argv[1:])
