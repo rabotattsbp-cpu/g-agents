@@ -33,5 +33,6 @@ jobs:
       - run: python3 -m py_compile pilot/*.py
       - run: python3 -m unittest pilot.test_infer pilot.test_audit_client backup.test_core backup.test_recovery -v
       - env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
           G_PILOT_CALENDAR_SOURCE: ${{ github.workspace }}/public-calendar
         run: bash pilot/run.sh
