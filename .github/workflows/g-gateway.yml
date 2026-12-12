@@ -1,0 +1,24 @@
+name: G Gateway 0.1
+on:
+  pull_request:
+    paths:
+      - 'gateway/**'
+      - '.github/workflows/g-gateway.yml'
+permissions:
+  contents: read
+jobs:
+  gateway:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - run: |
+          docker pull python@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+          echo "G_SANDBOX_IMAGE_ID=$(docker image inspect python@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 --format '{{.Id}}')" >> "$GITHUB_ENV"
+      - run: python3 -m unittest gateway.test_core sandbox.test_core -v
