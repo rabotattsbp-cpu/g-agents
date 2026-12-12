@@ -6,7 +6,8 @@ import {mkdir,readFile,lstat} from 'node:fs/promises';
 import {join} from 'node:path';
 import {openWitness,openAnchoredJournal,readAnchoredHistory} from './witness.mjs';
 import {verifyJournal} from './core.mjs';
-const root=process.argv[2];
+import {publicKeyBytes,evidenceIdentity,writeEvidence} from './evidence.mjs';
+const root=process.argv[2],exportDir=process.argv[3];
 const require=(ok,msg)=>{if(!ok)throw Error(msg)};
 const st=await lstat(root);
 require(st.isDirectory()&&!st.isSymbolicLink()&&(st.mode&0o077)===0,'private audit root required');
@@ -36,6 +37,13 @@ try{
   if(msg.type==='finish'){
    require(Object.keys(msg).length===1,'invalid finish');
    const state=await verifyAll();
+   if(exportDir){
+    const s=await lstat(exportDir);
+    require(s.isDirectory()&&!s.isSymbolicLink()&&(s.mode&0o077)===0,'private evidence directory required');
+    const h=readAnchoredHistory(config,context);
+    const evidence={format:'g-audit-evidence-0.1',ledgerId:context.ledgerId,sequence:state.sequence,head:state.head,writerKey:publicKeyBytes(writer.publicKey),witnesses:witnesses.map((w,i)=>({publicKey:publicKeyBytes(keys[i].publicKey),checkpoint:w.snapshot().checkpoint})),records:h.records};
+    await writeEvidence(exportDir,evidence,evidenceIdentity(evidence));
+   }
    await journal.close();
    witnesses.forEach(w=>w.close());
    complete=true;
