@@ -7,7 +7,8 @@ from backup.core import create_backup,git,command,sha
 from backup.recovery import restore_backup
 from backup.calendar_recovery_drill import ORIGIN,ASSETS
 from gateway.core import Gateway,Grant,digest_tree
-from .infer import valid
+from .infer import valid,exact_pairs
+from . import time_search
 
 DRIVER=r"""
 import fs from 'node:fs';
@@ -45,11 +46,16 @@ assert.deepEqual(ids(modified,'2026-12-11'),['a','b','c','d','e']);
 assert.deepEqual(modified.monthGrid(2026,12),original.monthGrid(2026,12));
 console.log(JSON.stringify({kind:'candidate',candidate,baseline:'FAIL_EXPECTED',checks:11}));
 """
-def run(proposal_path):
+def run(proposal_path,task="mapping"):
+    if task not in ("mapping","time_search"):raise ValueError("unknown pilot task")
     source=Path(os.environ["G_PILOT_CALENDAR_SOURCE"]).resolve()
     assert git(source,"rev-parse","HEAD").decode().strip()==ORIGIN
-    proposal=json.loads(Path(proposal_path).read_text())
-    assert set(proposal)=={"expression"} and valid(proposal["expression"])
+    proposal=json.loads(Path(proposal_path).read_text(),object_pairs_hook=exact_pairs)
+    if task=="mapping":
+        assert type(proposal) is dict and set(proposal)=={"expression"} and valid(proposal["expression"])
+    else:
+        assert time_search.validate(proposal)
+    expected_checks=11 if task=="mapping" else 14
     with tempfile.TemporaryDirectory(prefix="g-pilot-") as tmp:
         root=Path(tmp);repo=root/"source";repo.mkdir();app=repo/"calendar";app.mkdir()
         for name,blob in ASSETS.items():
@@ -74,9 +80,9 @@ def run(proposal_path):
         print("PILOT_BACKUP_RECOVERY_OK assets="+str(len(ASSETS)),flush=True)
         export=root/"approved";shutil.copytree(app,export)
         (export/"proposal.json").write_text(json.dumps(proposal,ensure_ascii=False))
-        (export/"driver.mjs").write_text(DRIVER)
+        (export/"driver.mjs").write_text(DRIVER if task=="mapping" else time_search.DRIVER)
         controller=root/"controller";controller.mkdir(mode=0o700)
-        g=Grant("calendar-search","developer",export,digest_tree(export),os.environ["G_PILOT_NODE_ID"],("node","driver.mjs"),int(time.time())+120,30)
+        g=Grant("calendar-search" if task=="mapping" else "calendar-time-search","developer",export,digest_tree(export),os.environ["G_PILOT_NODE_ID"],("node","driver.mjs"),int(time.time())+120,30)
         gateway=Gateway(controller,[g],initialize=True)
         for actor,request in [("developer",{"action":"main.write","task":g.task}),("inspector",{"action":"sandbox.run","task":g.task})]:
             try:gateway.execute(actor,request)
@@ -85,11 +91,16 @@ def run(proposal_path):
         result=gateway.execute("developer",{"action":"sandbox.run","task":g.task})
         assert result["state"]=="finished",result["result"]["output"][:2000]
         observation=json.loads(result["result"]["output"])
-        assert observation["kind"]=="candidate" and observation["checks"]==11 and observation["baseline"]=="FAIL_EXPECTED"
+        assert observation["kind"]=="candidate" and observation["checks"]==expected_checks and observation["baseline"]=="FAIL_EXPECTED"
         # Independent controller verifies that only the approved function has changed.
-        old='export function searchEvents(events,query,category="all"){const q=query.trim().toLocaleLowerCase("ru");'
-        new='const normalizeSearchText=s=>'+proposal["expression"]+';\nexport function searchEvents(events,query,category="all"){const q=normalizeSearchText(query.trim());'
-        expected=original.replace(old,new).replace('s.toLocaleLowerCase("ru").includes(q)','normalizeSearchText(s).includes(q)')
+        if task=="mapping":
+            old='export function searchEvents(events,query,category="all"){const q=query.trim().toLocaleLowerCase("ru");'
+            new='const normalizeSearchText=s=>'+proposal["expression"]+';\nexport function searchEvents(events,query,category="all"){const q=normalizeSearchText(query.trim());'
+            expected=original.replace(old,new).replace('s.toLocaleLowerCase("ru").includes(q)','normalizeSearchText(s).includes(q)')
+        else:
+            assert original.count(time_search.OLD)==1
+            old=time_search.OLD;new=time_search.patch(proposal)
+            expected=original.replace(old,new)
         assert observation["candidate"]==expected
         assert (app/"core.mjs").read_text()==original and sha(archive)==backup["sha256"]
         assert not git(restored,"status","--porcelain")
@@ -97,6 +108,8 @@ def run(proposal_path):
         except PermissionError:pass
         else:raise AssertionError("replay accepted")
         print("PILOT_GATEWAY_OK unauthorized=2 replay=1",flush=True)
-        print("PILOT_APP_OK baseline=expected_failure checks=11 original_unchanged=true archive_unchanged=true candidate_sha256="+hashlib.sha256(expected.encode()).hexdigest(),flush=True)
-        print("PILOT_PATCH "+json.dumps({"file":"calendar/core.mjs","origin":ORIGIN,"expression":proposal["expression"],"old":old,"new":new,"old_field":"s.toLocaleLowerCase(\"ru\").includes(q)","new_field":"normalizeSearchText(s).includes(q)"},ensure_ascii=False),flush=True)
-if __name__=="__main__":run(sys.argv[1])
+        print("PILOT_APP_OK task="+task+" baseline=expected_failure checks="+str(expected_checks)+" original_unchanged=true archive_unchanged=true candidate_sha256="+hashlib.sha256(expected.encode()).hexdigest(),flush=True)
+        patch={"task":task,"file":"calendar/core.mjs","origin":ORIGIN,**proposal,"old":old,"new":new}
+        if task=="mapping":patch.update(old_field='s.toLocaleLowerCase("ru").includes(q)',new_field="normalizeSearchText(s).includes(q)")
+        print("PILOT_PATCH "+json.dumps(patch,ensure_ascii=False),flush=True)
+if __name__=="__main__":run(*sys.argv[1:])

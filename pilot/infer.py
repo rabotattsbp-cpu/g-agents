@@ -45,11 +45,14 @@ def parse_mapping(content):
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs): return None
 
-def run(path):
+def run(path,task="mapping"):
+    from . import time_search
+    if task not in ("mapping","time_search"):raise ValueError("unknown task")
+    task_prompt,task_schema=(PROMPT,SCHEMA) if task=="mapping" else (time_search.PROMPT,time_search.SCHEMA)
     opener=urllib.request.build_opener(NoRedirect(),urllib.request.ProxyHandler({}))
     for attempt in range(1,3):
-        prompt=PROMPT+(" Return a JSON object with exactly two single Cyrillic characters." if attempt==2 else "")
-        data={"model":MODEL,"stream":False,"format":SCHEMA,"options":{"temperature":0,"num_predict":128,"num_ctx":1024,"num_thread":2},"messages":[{"role":"system","content":"You are a developer adviser. Output data only, no tools or commands."},{"role":"user","content":prompt}]}
+        prompt=task_prompt+((" Return a JSON object with exactly two single Cyrillic characters." if task=="mapping" else " Return exactly two distinct field names.") if attempt==2 else "")
+        data={"model":MODEL,"stream":False,"format":task_schema,"options":{"temperature":0,"num_predict":128,"num_ctx":1024,"num_thread":2},"messages":[{"role":"system","content":"You are a developer adviser. Output data only, no tools or commands."},{"role":"user","content":prompt}]}
         req=urllib.request.Request("http://127.0.0.1:11434/api/chat",data=json.dumps(data).encode(),headers={"Content-Type":"application/json"})
         try:
             with opener.open(req,timeout=100) as response:
@@ -65,12 +68,12 @@ def run(path):
             raise ValueError("token accounting")
         try:
             if r.get("done_reason")!="stop": raise ValueError("incomplete generation")
-            expr=parse_mapping(r["message"]["content"])
+            proposal={"expression":parse_mapping(r["message"]["content"])} if task=="mapping" else time_search.parse(r["message"]["content"])
         except (ValueError,TypeError,KeyError,AttributeError):
             print("MODEL_FORMAT_REJECTED attempt="+str(attempt),flush=True)
             continue
-        print("LIVE_MODEL_PROPOSAL "+json.dumps({"model":MODEL,"attempt":attempt,"tokens":r["eval_count"],"prompt_tokens":r["prompt_eval_count"],"expression":expr,"protocol":"constrained_mapping"},ensure_ascii=False),flush=True)
-        with Path(path).open("x",encoding="utf-8") as f:json.dump({"expression":expr},f,ensure_ascii=False)
+        print("LIVE_MODEL_PROPOSAL "+json.dumps({"model":MODEL,"attempt":attempt,"tokens":r["eval_count"],"prompt_tokens":r["prompt_eval_count"],**proposal,"protocol":task},ensure_ascii=False),flush=True)
+        with Path(path).open("x",encoding="utf-8") as f:json.dump(proposal,f,ensure_ascii=False)
         return
-    raise RuntimeError("model did not generate admissible mapping")
-if __name__=="__main__":run(sys.argv[1])
+    raise RuntimeError("model did not generate admissible proposal")
+if __name__=="__main__":run(*sys.argv[1:])

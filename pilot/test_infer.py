@@ -22,3 +22,14 @@ class ProposalTests(unittest.TestCase):
     def test_invalid_mapping_never_repaired(self):
         for raw in ('{"source":"ё","target":"е","approved":true}','{"source":"ё","source":"е","target":"е"}','{"source":"ё","target":"е;"}','{"source":"Ё","target":"е"}','{"source":"e","target":"е"}','{"source":1,"target":"е"}','{"source":"ё"}','[]'):
             with self.assertRaises(ValueError):parse_mapping(raw)
+
+    def test_time_fields_preserve_model_choice(self):
+        from pilot import time_search
+        for fields in ({"first":"start","second":"end"},{"first":"end","second":"start"},{"first":"title","second":"date"}):
+            self.assertEqual(time_search.parse(json.dumps(fields)),fields)
+            self.assertTrue(time_search.validate(fields))
+            self.assertTrue(time_search.patch(fields).endswith(',e.'+fields["first"]+'??"",e.'+fields["second"]+'??""]'))
+    def test_time_fields_deny_injection_duplicates_and_authority(self):
+        from pilot import time_search
+        for raw in ('{"first":"start","second":"start"}','{"first":"start","second":"end","approve":true}','{"first":"start","first":"title","second":"end"}','{"first":"start","second":"end;fetch()"}','{"first":"__proto__","second":"end"}','{"first":null,"second":"end"}','[]'):
+            with self.assertRaises(ValueError):time_search.parse(raw)
