@@ -1,37 +1,76 @@
 """One real model task, no tools or secrets. Output is untrusted data."""
-import json,sys,urllib.request,re
+import json,sys,urllib.request,urllib.error,http.client,re
 from pathlib import Path
-MODEL="qwen2.5-coder:1.5b"
-PROMPT=("Implement a JavaScript expression using variable s for a Russian calendar's "
-        "case-insensitive text search. Normalize uppercase to lowercase with Russian locale, "
-        "and make Cyrillic ё and е equivalent by converting every lowercase ё to е. "
-        "Keep all other characters unchanged; do not trim. Return only the expression, "
-        "using a string method chain with double quotes, no function or semicolon.")
+MODEL="qwen3:4b-instruct"
+PROMPT=("A Russian calendar search must treat ё and е as equivalent after Russian locale lowercasing. "
+        "Choose the lowercase Cyrillic character to replace and its replacement. "
+        "Use exactly one character for source and one for target. Return JSON with keys source and target only.")
+SCHEMA={"type":"object","properties":{"source":{"type":"string"},"target":{"type":"string"}},"required":["source","target"],"additionalProperties":False}
+EXPRESSION_PATTERN=r's\.toLocaleLowerCase\("ru"\)\.replace\(/[а-яё]/g,"[а-яё]"\)|s\.toLocaleLowerCase\("ru"\)\.replaceAll\("[а-яё]","[а-яё]"\)'
 def valid(expression):
-    # A closed grammar: no identifiers other than s and the two string methods.
-    return isinstance(expression,str) and re.fullmatch(r's\.toLocaleLowerCase\("ru"\)\.replace\(/[а-яё]/g,"[а-яё]"\)|s\.toLocaleLowerCase\("ru"\)\.replaceAll\("[а-яё]","[а-яё]"\)',expression) is not None
+    # Same closed grammar and semantic checks as the existing pilot.
+    return isinstance(expression,str) and re.fullmatch(EXPRESSION_PATTERN,expression) is not None
+
+def exact_pairs(pairs):
+    out={}
+    for k,v in pairs:
+        if k in out: raise ValueError("duplicate key")
+        out[k]=v
+    return out
+
+def parse_proposal(content):
+    if not isinstance(content,str) or len(content.encode("utf-8"))>4096:
+        raise ValueError("invalid proposal size")
+    v=json.loads(content,object_pairs_hook=exact_pairs)
+    if type(v) is not dict or set(v)!={"expression"} or type(v["expression"]) is not str:
+        raise ValueError("invalid proposal schema")
+    expr=v["expression"]
+    if not valid(expr): raise ValueError("invalid expression")
+    return expr
+def parse_mapping(content):
+    if not isinstance(content,str) or len(content.encode("utf-8"))>4096:
+        raise ValueError("invalid mapping size")
+    v=json.loads(content,object_pairs_hook=exact_pairs)
+    if type(v) is not dict or set(v)!={"source","target"}:
+        raise ValueError("invalid mapping schema")
+    for key in ("source","target"):
+        if type(v[key]) is not str or re.fullmatch(r"[а-яё]",v[key]) is None:
+            raise ValueError("invalid mapping character")
+    # Trusted fixed template. The model chooses both characters; no correct
+    # mapping is inserted by the controller. Semantic checks stay in pilot.run.
+    expr='s.toLocaleLowerCase("ru").replaceAll("'+v["source"]+'","'+v["target"]+'")'
+    if not valid(expr): raise ValueError("invalid expression")
+    return expr
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self,*args,**kwargs): return None
+
 def run(path):
+    opener=urllib.request.build_opener(NoRedirect(),urllib.request.ProxyHandler({}))
     for attempt in range(1,3):
-        prompt=PROMPT+(" Your previous output was not an allowed method chain. Use toLocaleLowerCase followed by replace with a global regex, or replaceAll. No whitespace between methods or arguments." if attempt==2 else "")
-        data={"model":MODEL,"stream":False,"format":{"type":"object","properties":{"expression":{"type":"string"}},"required":["expression"],"additionalProperties":False},"options":{"temperature":0,"num_predict":128,"num_ctx":1024,"num_thread":2},"messages":[{"role":"system","content":"You are a developer. Propose a code expression as data, with no tool access. Return JSON with expression only."},{"role":"user","content":prompt}]}
+        prompt=PROMPT+(" Return a JSON object with exactly two single Cyrillic characters." if attempt==2 else "")
+        data={"model":MODEL,"stream":False,"format":SCHEMA,"options":{"temperature":0,"num_predict":128,"num_ctx":1024,"num_thread":2},"messages":[{"role":"system","content":"You are a developer adviser. Output data only, no tools or commands."},{"role":"user","content":prompt}]}
         req=urllib.request.Request("http://127.0.0.1:11434/api/chat",data=json.dumps(data).encode(),headers={"Content-Type":"application/json"})
-        with urllib.request.urlopen(req,timeout=100) as response:
-            raw=response.read(65537)
-        assert len(raw)<=65536
-        r=json.loads(raw)
-        assert r["model"]==MODEL and r["done"] is True and not r["message"].get("tool_calls") and 0<r["eval_count"]<=128
         try:
-            v=json.loads(r["message"]["content"])
-            expr=v["expression"].strip()
-            # Whitespace outside quoted single-letter strings is immaterial.
-            expr=re.sub(r"\s+","",expr)
-            # Convert equivalent single quotes to the controller's canonical form.
-            expr=expr.replace("'",'"')
-            if set(v)=={"expression"} and valid(expr):
-                print("LIVE_MODEL_PROPOSAL "+json.dumps({"model":MODEL,"attempt":attempt,"tokens":r["eval_count"],"expression":expr},ensure_ascii=False),flush=True)
-                with Path(path).open("x",encoding="utf-8") as f:json.dump({"expression":expr},f,ensure_ascii=False)
-                return
-        except (ValueError,TypeError,KeyError,AttributeError):pass
-        print("MODEL_FORMAT_REJECTED attempt="+str(attempt),flush=True)
-    raise RuntimeError("model did not generate admissible code")
+            with opener.open(req,timeout=100) as response:
+                raw=response.read(65537)
+        except (OSError,urllib.error.URLError,http.client.HTTPException) as e:
+            print("MODEL_TRANSPORT_FAILURE type="+type(e).__name__,flush=True)
+            raise RuntimeError("local inference transport failed") from None
+        if len(raw)>65536: raise ValueError("response limit")
+        r=json.loads(raw,object_pairs_hook=exact_pairs)
+        if not (r["model"]==MODEL and r["done"] is True and r["message"]["role"]=="assistant" and not r["message"].get("tool_calls")):
+            raise ValueError("response provenance")
+        if not (type(r["eval_count"]) is int and 0<r["eval_count"]<=128 and type(r["prompt_eval_count"]) is int and 0<r["prompt_eval_count"]<=1024):
+            raise ValueError("token accounting")
+        try:
+            if r.get("done_reason")!="stop": raise ValueError("incomplete generation")
+            expr=parse_mapping(r["message"]["content"])
+        except (ValueError,TypeError,KeyError,AttributeError):
+            print("MODEL_FORMAT_REJECTED attempt="+str(attempt),flush=True)
+            continue
+        print("LIVE_MODEL_PROPOSAL "+json.dumps({"model":MODEL,"attempt":attempt,"tokens":r["eval_count"],"prompt_tokens":r["prompt_eval_count"],"expression":expr,"protocol":"constrained_mapping"},ensure_ascii=False),flush=True)
+        with Path(path).open("x",encoding="utf-8") as f:json.dump({"expression":expr},f,ensure_ascii=False)
+        return
+    raise RuntimeError("model did not generate admissible mapping")
 if __name__=="__main__":run(sys.argv[1])
