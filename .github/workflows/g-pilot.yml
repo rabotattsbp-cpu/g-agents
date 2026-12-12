@@ -1,0 +1,30 @@
+name: G Agents supervised pilot
+on:
+  pull_request:
+    paths:
+      - 'pilot/**'
+      - '.github/workflows/g-pilot.yml'
+permissions:
+  contents: read
+jobs:
+  pilot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: rabotattsbp-cpu/g-apps
+          ref: c29c444caca815112b9a87504a1c8e2bcdd7e0e8
+          persist-credentials: false
+          path: public-calendar
+          fetch-depth: 1
+      - env:
+          G_PILOT_CALENDAR_SOURCE: ${{ github.workspace }}/public-calendar
+        run: bash pilot/run.sh
