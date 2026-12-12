@@ -7,7 +7,7 @@ from backup.core import create_backup,git,command,sha
 from backup.recovery import restore_backup
 from backup.calendar_recovery_drill import ORIGIN,ASSETS
 from gateway.core import Gateway,Grant,digest_tree
-from .infer import valid,exact_pairs
+from .infer import valid_task_expression,exact_pairs
 from . import time_search
 
 DRIVER=r"""
@@ -46,13 +46,43 @@ assert.deepEqual(ids(modified,'2026-12-11'),['a','b','c','d','e']);
 assert.deepEqual(modified.monthGrid(2026,12),original.monthGrid(2026,12));
 console.log(JSON.stringify({kind:'candidate',candidate,baseline:'FAIL_EXPECTED',checks:11}));
 """
+INDEPENDENT=r"""
+// Independent test process receives only controller-validated candidate and public original.
+import assert from 'node:assert/strict';
+import {searchEvents as search} from './candidate.mjs';
+import {searchEvents as oldSearch} from './core.mjs';
+const normalize=s=>Array.from(s.toLocaleLowerCase("ru"),c=>c==="ё"?"е":c).join("");
+import {readFileSync,writeFileSync} from 'node:fs';
+// Test the actual private normalizer in a second ephemeral module without changing the candidate.
+writeFileSync('canonical-probe.mjs',readFileSync('candidate.mjs','utf8')+'\nexport {normalizeSearchText};');
+const {normalizeSearchText}=await import('./canonical-probe.mjs');
+for(const input of ["ЁЖ","ЕЛЕНА","Семён","Ё и ё","ЯЮ","  A123  ",""])assert.equal(normalizeSearchText(input),normalize(input));
+const letters=[..."абвгдеёжзийклмнопрстуфхцчшщъыьэюя"];
+const base={date:"2026-12-11",start:"10:00",end:"11:00",note:"",allDay:false,category:"work"};
+let checks=0;
+for(let i=0;i<letters.length;i++){
+ for(let j=0;j<letters.length;j++){
+  const title="zz"+letters[i].toUpperCase()+letters[j]+"zz";
+  const event={...base,id:"probe",title};
+  const query="ZZ"+normalize(letters[i]+letters[j]).toUpperCase()+"ZZ";
+  assert.equal(search([event],query).length,1);
+  assert.equal(search([event],query+"x").length,0);
+  checks+=2;
+ }
+}
+const event={...base,id:"yo",title:"Ёж и ёлка"};
+assert.equal(oldSearch([event],"еж и елка").length,0);
+assert.equal(search([event],"еж и елка").length,1);
+assert.equal(search([event],"ёж и ёлка","personal").length,0);
+console.log("INDEPENDENT_CHECKS="+(checks+10));
+"""
 def run(proposal_path,task="mapping"):
     if task not in ("mapping","time_search"):raise ValueError("unknown pilot task")
     source=Path(os.environ["G_PILOT_CALENDAR_SOURCE"]).resolve()
     assert git(source,"rev-parse","HEAD").decode().strip()==ORIGIN
     proposal=json.loads(Path(proposal_path).read_text(),object_pairs_hook=exact_pairs)
     if task=="mapping":
-        assert type(proposal) is dict and set(proposal)=={"expression"} and valid(proposal["expression"])
+        assert type(proposal) is dict and set(proposal)=={"expression"} and valid_task_expression(proposal["expression"])
     else:
         assert time_search.validate(proposal)
     expected_checks=11 if task=="mapping" else 14
@@ -102,6 +132,17 @@ def run(proposal_path,task="mapping"):
             old=time_search.OLD;new=time_search.patch(proposal)
             expected=original.replace(old,new)
         assert observation["candidate"]==expected
+        independent=root/"independent";independent.mkdir(mode=0o700)
+        (independent/"core.mjs").write_text(original)
+        (independent/"candidate.mjs").write_text(expected)
+        (independent/"review.mjs").write_text(INDEPENDENT if task=="mapping" else time_search.INDEPENDENT)
+        review=Grant("calendar-search-review" if task=="mapping" else "calendar-time-search-review","inspector",independent,digest_tree(independent),os.environ["G_PILOT_NODE_ID"],("node","review.mjs"),int(time.time())+120,30)
+        reviewer=Gateway(controller,[g,review])
+        report=reviewer.execute("inspector",{"action":"sandbox.run","task":review.task})
+        assert report["state"]=="finished",report["result"]["output"][:2000]
+        review_checks=2188 if task=="mapping" else 382
+        assert report["result"]["output"].strip()=="INDEPENDENT_CHECKS="+str(review_checks),report
+        print("PILOT_INDEPENDENT_OK task="+task+" checks="+str(review_checks),flush=True)
         assert (app/"core.mjs").read_text()==original and sha(archive)==backup["sha256"]
         assert not git(restored,"status","--porcelain")
         try:gateway.execute("developer",{"action":"sandbox.run","task":g.task})

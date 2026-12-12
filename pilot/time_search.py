@@ -61,3 +61,24 @@ assert.deepEqual(ids(modified,'нет совпадения'),[]);
 assert.deepEqual(modified.monthGrid(2026,12),original.monthGrid(2026,12));
 console.log(JSON.stringify({kind:'candidate',candidate,baseline:'FAIL_EXPECTED',checks:14}));
 """
+
+INDEPENDENT=r"""
+import assert from 'node:assert/strict';
+import {searchEvents as search} from './candidate.mjs';
+import {searchEvents as oldSearch} from './core.mjs';
+const time=n=>String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0');
+const base={id:'probe',title:'Событие',note:'',date:'2026-12-11',allDay:false,category:'work'};
+let checks=0;
+for(let n=0;n<1425;n+=15){
+ const event={...base,start:time(n),end:time(n+15)};
+ assert.equal(oldSearch([event],event.start).length,0);
+ assert.equal(search([event],event.start,'work').length,1);
+ assert.equal(search([event],event.end).length,1);
+ assert.equal(search([event],event.end,'personal').length,0);
+ checks+=4;
+}
+const allDay={...base,allDay:true,start:null,end:null};
+assert.equal(search([allDay],'null').length,0);
+assert.equal(search([allDay],'00:00').length,0);
+console.log("INDEPENDENT_CHECKS="+(checks+2));
+"""
