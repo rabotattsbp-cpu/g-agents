@@ -36,35 +36,39 @@ def verify_receipt(task,proposal,receipt):
         raise ValueError("candidate digest")
     return dict(receipt)
 
-def execute(directory,infer,review,emit=print):
+def execute(directory,infer,review,emit=print,*,perform=None):
     """Controller-local run, no resume, no automatic retry, no receipt from model text."""
+    # Dependency-injected fixture callbacks remain usable in unit tests only.
+    if perform is None:perform=lambda action,details,call:call()
     root=Path(directory)
     root.mkdir(mode=0o700,parents=False,exist_ok=False)
     proposals={};receipts={}
     for task in TASKS:
         path=root/(task+".json")
+        details={"task":task,"actor":ROLES[task]}
+        perform("team.assign",details,lambda:{"assigned":True})
         if task=="combined":
             if set(receipts)!={"mapping","time_search"}:raise RuntimeError("missing reviewed dependencies")
-            p={"mapping":proposals["mapping"],"time_search":proposals["time_search"]}
-            if not valid(task,p):raise ValueError("invalid composition")
-            with path.open("x",encoding="utf-8") as f:json.dump(p,f,ensure_ascii=False)
+            def compose():
+                p={"mapping":proposals["mapping"],"time_search":proposals["time_search"]}
+                if not valid(task,p):raise ValueError("invalid composition")
+                with path.open("x",encoding="utf-8") as f:json.dump(p,f,ensure_ascii=False)
+                return p
+            p=perform("team.compose",{**details,"dependencies":[receipts[k]["candidate_sha256"] for k in ("mapping","time_search")]},compose)
         else:
             emit("TEAM_ASSIGNED "+json.dumps({"task":task,"actor":ROLES[task]},sort_keys=True))
             infer(task,path)
             p=read_proposal(path,task)
         # Bind the actual proposal to the completed controller-side review.
         # Neither an exit code alone nor a textual model verdict is accepted.
-        receipt=verify_receipt(task,p,review(path,task))
-        if digest(read_proposal(path,task))!=digest(p):raise ValueError("proposal changed during review")
+        def checked_review():
+            receipt=verify_receipt(task,p,review(path,task))
+            if digest(read_proposal(path,task))!=digest(p):raise ValueError("proposal changed during review")
+            return receipt
+        receipt=perform("team.review",{**details,"reviewer":"inspector","proposal_sha256":digest(p)},checked_review)
         proposals[task]=p;receipts[task]=receipt
         emit("TEAM_REVIEWED "+json.dumps(receipt,sort_keys=True))
     emit("TEAM_COMPLETE "+json.dumps({"tasks":len(receipts),"roles":list(ROLES.values())+["inspector"],"authority":False,"releaseAllowed":False},sort_keys=True))
     return receipts
 
-def main(pid,root):
-    if not re.fullmatch(r"[1-9][0-9]{0,9}",pid) or int(pid)<=1:raise ValueError("invalid namespace PID")
-    from .run import run
-    def infer(task,path):
-        subprocess.run(["sudo","-n","nsenter","-t",pid,"-n","--","setpriv","--reuid",str(os.getuid()),"--regid",str(os.getgid()),"--init-groups","--","env","-i","PATH=/usr/bin:/bin","LANG=C.UTF-8","/usr/bin/python3","-m","pilot.infer",str(path),task],check=True,timeout=215)
-    execute(root,infer,run,lambda msg:print(msg,flush=True))
-if __name__=="__main__":main(*sys.argv[1:])
+if __name__=="__main__":raise PermissionError("use audited pilot session")

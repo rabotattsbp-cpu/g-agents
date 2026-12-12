@@ -10,6 +10,7 @@ from gateway.core import Gateway,Grant,digest_tree
 from .infer import valid_task_expression,exact_pairs
 from . import time_search,combined_search
 from .team import ROLES,digest
+from .audit_client import AuditSession,AuditedGateway
 
 DRIVER=r"""
 import fs from 'node:fs';
@@ -77,7 +78,8 @@ assert.equal(search([event],"еж и елка").length,1);
 assert.equal(search([event],"ёж и ёлка","personal").length,0);
 console.log("INDEPENDENT_CHECKS="+(checks+10));
 """
-def run(proposal_path,task="mapping"):
+def run(proposal_path,task="mapping",audit=None):
+    if type(audit) is not AuditSession or not audit.require_retention or audit.failed or audit.closed:raise PermissionError("active retained audit required")
     if task not in ("mapping","time_search","combined"):raise ValueError("unknown pilot task")
     source=Path(os.environ["G_PILOT_CALENDAR_SOURCE"]).resolve()
     assert git(source,"rev-parse","HEAD").decode().strip()==ORIGIN
@@ -120,7 +122,7 @@ def run(proposal_path,task="mapping"):
         controller=root/"controller";controller.mkdir(mode=0o700)
         actor=ROLES[task]
         g=Grant(task_id,actor,export,digest_tree(export),os.environ["G_PILOT_NODE_ID"],("node","driver.mjs"),int(time.time())+120,30)
-        gateway=Gateway(controller,[g],initialize=True)
+        gateway=AuditedGateway(Gateway(controller,[g],initialize=True),audit)
         denials=[(actor,{"action":"main.write","task":g.task}),("inspector",{"action":"sandbox.run","task":g.task})]
         denials.extend((other,{"action":"sandbox.run","task":g.task}) for other in ROLES.values() if other!=actor)
         for denied_actor,request in denials:
@@ -148,7 +150,7 @@ def run(proposal_path,task="mapping"):
         (independent/"candidate.mjs").write_text(expected)
         (independent/"review.mjs").write_text(reviews[task])
         review=Grant(task_id+"-review","inspector",independent,digest_tree(independent),os.environ["G_PILOT_NODE_ID"],("node","review.mjs"),int(time.time())+120,30)
-        reviewer=Gateway(controller,[g,review])
+        reviewer=AuditedGateway(Gateway(controller,[g,review]),audit)
         for other in ROLES.values():
             try:reviewer.execute(other,{"action":"sandbox.run","task":review.task})
             except PermissionError:pass
@@ -173,4 +175,4 @@ def run(proposal_path,task="mapping"):
         if task=="mapping":patch.update(old_field='s.toLocaleLowerCase("ru").includes(q)',new_field="normalizeSearchText(s).includes(q)")
         print("PILOT_PATCH "+json.dumps(patch,ensure_ascii=False),flush=True)
         return {"task":task,"actor":actor,"reviewer":"inspector","proposal_sha256":digest(proposal),"checks":expected_checks,"review_checks":review_checks,"original_unchanged":True,"archive_unchanged":True,"candidate_sha256":hashlib.sha256(expected.encode()).hexdigest()}
-if __name__=="__main__":run(*sys.argv[1:])
+if __name__=="__main__":raise PermissionError("use audited pilot session")
