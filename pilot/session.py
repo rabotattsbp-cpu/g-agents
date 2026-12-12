@@ -7,6 +7,7 @@ from .run import run
 from .team import execute,ROLES
 from .retention_lab import retention_lab
 from .integrated import run_integrated
+from .planner import plan,parse_plan
 from .audit_client import digest
 
 def main(pid):
@@ -22,18 +23,23 @@ def main(pid):
                 p=subprocess.run(["sudo","-n","nsenter","-t",pid,"-n","--","setpriv","--reuid",str(os.getuid()),"--regid",str(os.getgid()),"--init-groups","--","env","-i","PATH=/usr/bin:/bin","LANG=C.UTF-8","/usr/bin/python3","-m","pilot.infer","--worker"],input=json.dumps(data).encode(),stdout=subprocess.PIPE,check=True,timeout=110)
                 if len(p.stdout)>65536:raise ValueError("model response too large")
                 return json.loads(p.stdout,object_pairs_hook=exact_pairs)
-            return audit.invoke("model.infer",{"task":task,"actor":ROLES[task],"attempt":attempt,"request":data},call)
+            actor="director_adviser" if task=="planning" else ROLES[task]
+            return audit.invoke("model.infer",{"task":task,"actor":actor,"attempt":attempt,"request":data},call)
         output=io.StringIO()
         def develop():
             with contextlib.redirect_stdout(output):
-                receipts=execute(root/"team",lambda task,path:infer(path,task,request_model),lambda path,task:run(path,task,audit),emit=print,perform=audit.invoke)
-            return {"verifiedOutput":output.getvalue(),"receipts":receipts}
+                # Explicit synthetic priority; planning changes order, not the approved scope.
+                priority="time_search"
+                proposed=audit.invoke("team.plan",{"priority":priority,"tasks":list(ROLES),"authority":False},lambda:plan(request_model,priority))
+                accepted=parse_plan(json.dumps(proposed),priority)
+                receipts=execute(root/"team",lambda task,path:infer(path,task,request_model),lambda path,task:run(path,task,audit),emit=print,perform=audit.invoke,order=accepted["order"])
+            return {"verifiedOutput":output.getvalue(),"receipts":receipts,"plan":accepted}
         try:
             result=audit.invoke("pilot.team",{"tasks":list(ROLES),"roles":list(ROLES.values())+["inspector"],"authority":False},develop)
             identity={"pilotSha":os.environ["EXPECTED_SHA"],"appSha":"c29c444caca815112b9a87504a1c8e2bcdd7e0e8","registrySha":"c6bfafc14c334b0c378c0487b4f626f03c64592f","modelManifest":"0edcdef34593eac1aa2be9c7d06c432dcf81945adca5eca2f27662c18f168ba0","runId":int(os.environ["GITHUB_RUN_ID"]),"runAttempt":int(os.environ["GITHUB_RUN_ATTEMPT"])}
             receipts=list(result["receipts"].values())
             integration=audit.invoke("pilot.memory_learning",{"identity":identity,"receipts":receipts},lambda:run_integrated(pid,audit,identity,receipts))
-            final={"identity":identity,"receipts":receipts,"learning":integration,"teamOutput":result["verifiedOutput"],"authority":False,"releaseAllowed":False}
+            final={"identity":identity,"receipts":receipts,"learning":integration,"teamOutput":result["verifiedOutput"],"plan":result["plan"],"authority":False,"releaseAllowed":False}
             audit.append("REVIEW",final)
             state=audit.finish()
             signed=json.loads((evidence/"evidence.json").read_text())

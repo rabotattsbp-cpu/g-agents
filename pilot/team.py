@@ -7,6 +7,7 @@ from pathlib import Path
 from types import MappingProxyType
 from .infer import exact_pairs,valid_task_expression
 from . import time_search,combined_search
+from .planner import validate_order
 
 ROLES=MappingProxyType({"mapping":"developer_text","time_search":"developer_time","combined":"developer_integration"})
 TASKS=("mapping","time_search","combined")
@@ -36,14 +37,15 @@ def verify_receipt(task,proposal,receipt):
         raise ValueError("candidate digest")
     return dict(receipt)
 
-def execute(directory,infer,review,emit=print,*,perform=None):
+def execute(directory,infer,review,emit=print,*,perform=None,order=TASKS):
     """Controller-local run, no resume, no automatic retry, no receipt from model text."""
     # Dependency-injected fixture callbacks remain usable in unit tests only.
     if perform is None:perform=lambda action,details,call:call()
+    order=validate_order(order)
     root=Path(directory)
     root.mkdir(mode=0o700,parents=False,exist_ok=False)
     proposals={};receipts={}
-    for task in TASKS:
+    for task in order:
         path=root/(task+".json")
         details={"task":task,"actor":ROLES[task]}
         perform("team.assign",details,lambda:{"assigned":True})
@@ -69,6 +71,7 @@ def execute(directory,infer,review,emit=print,*,perform=None):
         proposals[task]=p;receipts[task]=receipt
         emit("TEAM_REVIEWED "+json.dumps(receipt,sort_keys=True))
     emit("TEAM_COMPLETE "+json.dumps({"tasks":len(receipts),"roles":list(ROLES.values())+["inspector"],"authority":False,"releaseAllowed":False},sort_keys=True))
-    return receipts
+    # Preserve the canonical receipt order for the existing Memory schema.
+    return {task:receipts[task] for task in TASKS}
 
 if __name__=="__main__":raise PermissionError("use audited pilot session")
