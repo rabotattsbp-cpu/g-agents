@@ -1,0 +1,22 @@
+name: G Backup 0.1
+on:
+  pull_request:
+    paths:
+      - 'backup/**'
+      - '.github/workflows/g-backup.yml'
+permissions:
+  contents: read
+jobs:
+  backup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - run: python3 --version && git --version && openssl version
+      - run: python3 -m unittest backup.test_core -v
