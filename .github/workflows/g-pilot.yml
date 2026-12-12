@@ -25,6 +25,7 @@ jobs:
           persist-credentials: false
           path: public-calendar
           fetch-depth: 1
+      - run: python3 -m unittest pilot.test_infer backup.test_core backup.test_recovery -v
       - env:
           G_PILOT_CALENDAR_SOURCE: ${{ github.workspace }}/public-calendar
         run: bash pilot/run.sh
