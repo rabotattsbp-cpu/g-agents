@@ -56,3 +56,14 @@ class GatewayTests(unittest.TestCase):
     def test_interrupted_operation_no_replay(self):
         with self.g.connect() as db:db.execute("INSERT INTO operations VALUES('task1','developer','started')")
         with self.assertRaisesRegex(PermissionError,"consumed"):self.run_task(Gateway(self.db,[self.grant]))
+
+    def test_mutation_during_snapshot_is_denied(self):
+        from unittest.mock import patch
+        from shutil import copytree
+        def mutate(src,dst,*args,**kwargs):
+            result=copytree(src,dst,*args,**kwargs)
+            (Path(dst)/"app.py").write_text("print('unapproved')")
+            return result
+        with patch("gateway.core.shutil.copytree",side_effect=mutate):
+            with self.assertRaisesRegex(PermissionError,"snapshot changed"):self.run_task()
+        with self.assertRaisesRegex(PermissionError,"consumed"):self.run_task()
