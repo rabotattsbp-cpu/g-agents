@@ -10,13 +10,15 @@ def digest(value):
 class AuditUnavailable(RuntimeError):pass
 
 class AuditSession:
-    def __init__(self,root,evidence_directory=None):
+    def __init__(self,root,evidence_directory=None,retention_config=None):
+        if retention_config is not None and evidence_directory is None:raise AuditUnavailable('evidence directory required')
+        self.require_retention=retention_config is not None
         self.lock=RLock()
         self.failed=False
         self.sequence=0
         self.closed=False
         self.last_hash=None
-        self.process=subprocess.Popen(["node",str(Path(__file__).resolve().parents[1]/"audit"/"bridge.mjs"),str(root)]+([str(evidence_directory)] if evidence_directory is not None else []),
+        self.process=subprocess.Popen(["node",str(Path(__file__).resolve().parents[1]/"audit"/"bridge.mjs"),str(root)]+([str(evidence_directory)] if evidence_directory is not None else [])+([str(retention_config)] if retention_config is not None else []),
             stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=None,bufsize=0,
             env={"PATH":os.environ["PATH"],"LANG":"C.UTF-8"})
         try:
@@ -59,6 +61,7 @@ class AuditSession:
                 assert all(r[k]==v for k,v in operation.items())
                 assert r["ledgerId"]==self.ledger and r["sequence"]==self.sequence+1
                 assert reply["anchoredThrough"]==r["sequence"]
+                assert not self.require_retention or reply["retainedThrough"]==r["sequence"]
                 assert self.last_hash is None or r["previousHash"]==self.last_hash
                 assert len(r["hash"])==64
             except (KeyError,TypeError,AssertionError) as e:
