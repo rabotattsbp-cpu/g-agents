@@ -8,6 +8,7 @@ permissions:
   contents: read
 jobs:
   pilot:
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -25,6 +26,7 @@ jobs:
           persist-credentials: false
           path: public-calendar
           fetch-depth: 1
+      - run: python3 -m unittest pilot.test_infer -v
       - env:
           G_PILOT_CALENDAR_SOURCE: ${{ github.workspace }}/public-calendar
         run: bash pilot/run.sh

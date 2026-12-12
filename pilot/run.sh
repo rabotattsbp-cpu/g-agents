@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 image=ollama/ollama@sha256:2c9595c555fd70a28363489ac03bd5bf9e7c5bdf2890373c3a830ffd7252ce6d
-model=qwen2.5-coder:1.5b
-expected=d7372fd828518a4d38b1eb196c673c31a85f2ed302b3d1e406c4c2d1b64a0668
+model=qwen3:4b-instruct
+expected=0edcdef34593eac1aa2be9c7d06c432dcf81945adca5eca2f27662c18f168ba0
 nodeimage=node@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
 cleanup() { docker rm -fv g-pilot-fetch g-pilot-model 2>/dev/null || true; docker volume rm g-pilot-weights 2>/dev/null || true; }
 trap cleanup EXIT
@@ -13,7 +13,7 @@ docker volume create g-pilot-weights
 docker run -d --pull=never --name g-pilot-fetch --cpus=2 --memory=5g --memory-swap=5g --pids-limit=256 --cap-drop=ALL --security-opt=no-new-privileges -v g-pilot-weights:/root/.ollama -e OLLAMA_NO_CLOUD=1 "$image"
 for i in $(seq 1 30); do if docker exec g-pilot-fetch ollama list >/dev/null 2>&1; then break; fi; sleep 2; done
 timeout 360 docker exec g-pilot-fetch ollama pull "$model"
-file="/root/.ollama/models/manifests/registry.ollama.ai/library/qwen2.5-coder/1.5b"
+file="/root/.ollama/models/manifests/registry.ollama.ai/library/${model/:/\/}"
 manifest=$(docker exec g-pilot-fetch sha256sum "$file" | cut -d' ' -f1)
 test "$manifest" = "$expected"
 docker exec g-pilot-fetch cat "$file" > "$RUNNER_TEMP/g-pilot-manifest.json"
