@@ -8,6 +8,7 @@ from backup.recovery import restore_backup
 from backup.calendar_recovery_drill import ORIGIN,ASSETS
 from gateway.core import Gateway,Grant,digest_tree
 from .infer import valid_task_expression
+from .audit_client import AuditSession,AuditedGateway
 
 DRIVER=r"""
 import fs from 'node:fs';
@@ -75,7 +76,8 @@ assert.equal(search([event],"еж и елка").length,1);
 assert.equal(search([event],"ёж и ёлка","personal").length,0);
 console.log("INDEPENDENT_CHECKS="+(checks+10));
 """
-def run(proposal_path):
+def run(proposal_path,audit):
+    if type(audit) is not AuditSession:raise PermissionError('mandatory G Audit session')
     source=Path(os.environ["G_PILOT_CALENDAR_SOURCE"]).resolve()
     assert git(source,"rev-parse","HEAD").decode().strip()==ORIGIN
     proposal=json.loads(Path(proposal_path).read_text())
@@ -107,7 +109,7 @@ def run(proposal_path):
         (export/"driver.mjs").write_text(DRIVER)
         controller=root/"controller";controller.mkdir(mode=0o700)
         g=Grant("calendar-search","developer",export,digest_tree(export),os.environ["G_PILOT_NODE_ID"],("node","driver.mjs"),int(time.time())+120,30)
-        gateway=Gateway(controller,[g],initialize=True)
+        gateway=AuditedGateway(Gateway(controller,[g],initialize=True),audit)
         for actor,request in [("developer",{"action":"main.write","task":g.task}),("inspector",{"action":"sandbox.run","task":g.task})]:
             try:gateway.execute(actor,request)
             except PermissionError:pass
@@ -126,7 +128,7 @@ def run(proposal_path):
         (independent/"candidate.mjs").write_text(expected)
         (independent/"review.mjs").write_text(INDEPENDENT)
         review=Grant("calendar-search-review","inspector",independent,digest_tree(independent),os.environ["G_PILOT_NODE_ID"],("node","review.mjs"),int(time.time())+120,30)
-        reviewer=Gateway(controller,[g,review])
+        reviewer=AuditedGateway(Gateway(controller,[g,review]),audit)
         report=reviewer.execute("inspector",{"action":"sandbox.run","task":review.task})
         assert report["state"]=="finished",report["result"]["output"][:2000]
         assert report["result"]["output"].strip()=="INDEPENDENT_CHECKS=2188",report
@@ -139,4 +141,4 @@ def run(proposal_path):
         print("PILOT_GATEWAY_OK unauthorized=2 replay=1",flush=True)
         print("PILOT_APP_OK baseline=expected_failure checks=11 original_unchanged=true archive_unchanged=true candidate_sha256="+hashlib.sha256(expected.encode()).hexdigest(),flush=True)
         print("PILOT_PATCH "+json.dumps({"file":"calendar/core.mjs","origin":ORIGIN,"expression":proposal["expression"],"old":old,"new":new,"old_field":"s.toLocaleLowerCase(\"ru\").includes(q)","new_field":"normalizeSearchText(s).includes(q)"},ensure_ascii=False),flush=True)
-if __name__=="__main__":run(sys.argv[1])
+if __name__=="__main__":raise SystemExit("use audited session")
