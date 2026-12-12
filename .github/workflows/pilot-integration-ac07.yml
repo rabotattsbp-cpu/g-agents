@@ -1,0 +1,31 @@
+name: AC-07 read-only evidence compatibility
+on:
+  pull_request:
+    paths:
+      - 'src/pilot-integration-ac07.mjs'
+      - 'scripts/pilot-integration-ac07.mjs'
+      - 'test/pilot-integration-ac07.test.mjs'
+      - 'fixtures/ac07-integration-evidence.json'
+      - '.github/workflows/pilot-integration-ac07.yml'
+permissions:
+  contents: read
+jobs:
+  historical:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: 49e06a796e535d778ac283bec1fd10f4200690bc
+          path: audited-pilot
+      - run: node --test test/pilot-integration-ac07.test.mjs
+      - run: node scripts/pilot-integration-ac07.mjs audited-pilot
