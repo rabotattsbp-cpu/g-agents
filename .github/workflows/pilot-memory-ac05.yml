@@ -1,4 +1,4 @@
-name: AC-05 verified pilot knowledge exchange
+name: AC-05/06 verified memory and controlled learning
 on:
   pull_request:
     paths:
@@ -6,6 +6,12 @@ on:
       - 'src/pilot-evidence.mjs'
       - 'test/pilot-evidence.test.mjs'
       - 'scripts/pilot-memory-ac05.mjs'
+      - 'src/experience.mjs'
+      - 'src/pilot-learning-trial.mjs'
+      - 'test/pilot-learning-trial.test.mjs'
+      - 'fixtures/ac05-pilot-history.json'
+      - 'scripts/pilot-learning-ac06.mjs'
+      - 'scripts/pilot-learning-ac06.sh'
       - '.github/workflows/pilot-memory-ac05.yml'
 permissions:
   contents: read
@@ -37,14 +43,15 @@ jobs:
         run: |
           test "$(git -C supervised-pilot rev-parse HEAD)" = 86ba43821411c64559030a4be89c103202c4ed00
           test "$(git -C public-calendar rev-parse HEAD)" = c29c444caca815112b9a87504a1c8e2bcdd7e0e8
-          node --test test/memory-v2.test.mjs test/knowledge-v2.test.mjs test/pilot-evidence.test.mjs
-      - name: Execute the existing offline supervised pilot
+          node --test test/memory-v2.test.mjs test/knowledge-v2.test.mjs test/pilot-evidence.test.mjs test/pilot-learning-trial.test.mjs
+      - name: Execute existing offline pilot and bounded paired learning trial
         working-directory: supervised-pilot
         env:
           G_PILOT_CALENDAR_SOURCE: ${{ github.workspace }}/public-calendar
+          G_AC06_CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -o pipefail
-          bash pilot/run.sh | tee "$RUNNER_TEMP/ac05-pilot.log"
+          bash "$GITHUB_WORKSPACE/scripts/pilot-learning-ac06.sh" | tee "$RUNNER_TEMP/ac05-pilot.log"
       - name: Import and exchange actual completed receipts
         env:
           G_CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
