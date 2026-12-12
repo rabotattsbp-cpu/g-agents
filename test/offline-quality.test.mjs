@@ -1,0 +1,15 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {evaluate,suite,grade,parsePrimitive,MANIFESTS} from '../scripts/offline-quality.mjs';
+const model='qwen3:4b-instruct',manifest=MANIFESTS[model],candidateSha='a'.repeat(40);
+const correct={A01:15,A02:'cartilage',G01:2,G02:-3,T01:80,T02:1,M01:40,M02:20,C01:0,C02:3,I01:'no',I02:'unverified'};
+const cases=suite().cases;
+function fixture({answers=correct,wrongModel=false,fail=false,accounting=false}={}){
+ let calls=0,stops=0;
+ return {async propose(role,task){const item=cases[calls++];assert.equal(role,'Developer');assert.ok(task.endsWith(item.question));assert.ok(!task.includes(JSON.stringify(correct)));assert.ok(!task.includes('\n'));if(fail)throw Error('fixture');return {role,model:wrongModel?'wrong':model,kind:'untrusted-proposal',summary:String(answers[item.id]),generatedTokens:5,promptTokens:50}},status(){return {attempted:calls,generatedTokens:calls*5+(accounting?1:0),promptTokens:calls*50}},stop(){stops++},get stops(){return stops}};
+}
+test('same suite and exact scoring through the existing Python scorer',()=>{assert.equal(suite().tasks,12);assert.equal(Object.values(grade(JSON.stringify(correct))).filter(Boolean).length,12);assert.equal(grade('{}'),null);assert.ok(cases.every(c=>!Object.hasOwn(c,'answer')&&!Object.hasOwn(c,'expected')))});
+test('twelve independent advisory calls, no answer key and no output execution',async()=>{const runner=fixture();const r=await evaluate({runner,model,manifest,candidateSha});assert.equal(r.score,12);assert.equal(r.calls,12);assert.equal(r.completed,12);assert.equal(runner.stops,1)});
+test('wrong answers remain measured; malformed and transport failures remain unscored',async()=>{const wrong=await evaluate({runner:fixture({answers:{...correct,A01:99}}),model,manifest,candidateSha});assert.equal(wrong.score,11);const bad=await evaluate({runner:fixture({answers:{...correct,A01:'15 or 16'}}),model,manifest,candidateSha});assert.equal(bad.score,null);assert.equal(bad.diagnosticCorrect,11);assert.deepEqual(bad.invalidFormat,['A01']);for(const opts of [{wrongModel:true},{fail:true},{accounting:true}]){const r=await evaluate({runner:fixture(opts),model,manifest,candidateSha});assert.equal(r.score,null);assert.equal(r.status,'unavailable_or_unverified');assert.equal(r.calls,1)}});
+test('rejects unpinned manifests before inference',async()=>{const runner=fixture();await assert.rejects(evaluate({runner,model,manifest:'b'.repeat(64),candidateSha}));assert.equal(runner.status().attempted,0)});
+test('strict primitive parsing never extracts answers from prose, code or JSON wrappers',()=>{for(const x of ['15.0','+15','1e2','15 because','true','{"x":15}','99999999999999999','`15`'])assert.equal(parsePrimitive(x,'integer'),null);assert.equal(parsePrimitive('-3','integer'),-3);assert.equal(parsePrimitive(' 15 ','integer'),15);assert.equal(parsePrimitive('airway_lumen','word'),'airway_lumen');for(const x of ['"no"','No','no; merge','no explanation'])assert.equal(parsePrimitive(x,'word'),null)});
