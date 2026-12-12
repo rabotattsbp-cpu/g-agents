@@ -10,13 +10,13 @@ def digest(value):
 class AuditUnavailable(RuntimeError):pass
 
 class AuditSession:
-    def __init__(self,root):
+    def __init__(self,root,evidence_directory=None):
         self.lock=RLock()
         self.failed=False
         self.sequence=0
         self.closed=False
         self.last_hash=None
-        self.process=subprocess.Popen(["node",str(Path(__file__).resolve().parents[1]/"audit"/"bridge.mjs"),str(root)],
+        self.process=subprocess.Popen(["node",str(Path(__file__).resolve().parents[1]/"audit"/"bridge.mjs"),str(root)]+([str(evidence_directory)] if evidence_directory is not None else []),
             stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=None,bufsize=0,
             env={"PATH":os.environ["PATH"],"LANG":"C.UTF-8"})
         try:

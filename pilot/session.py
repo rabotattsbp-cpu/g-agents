@@ -6,9 +6,11 @@ from .infer import run as infer
 from .run import run
 
 def main(pid):
+    evidence=Path(os.environ['G_PILOT_EVIDENCE_DIR'])
+    evidence.mkdir(mode=0o700)
     with tempfile.TemporaryDirectory(prefix="g-audited-pilot-") as work:
         root=Path(work);ledger=root/"audit";ledger.mkdir(mode=0o700)
-        audit=AuditSession(ledger)
+        audit=AuditSession(ledger,evidence)
         proposal=root/"proposal.json"
         def request_model(data):
             def call():
