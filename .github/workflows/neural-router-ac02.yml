@@ -36,3 +36,7 @@ jobs:
           persist-credentials: false
       - run: node --version && python3 --version
       - run: node scripts/neural-router-live.mjs --anonymous-live
+      - name: Expanded quality trial (single request, respect cooldown)
+        run: |
+          sleep 65
+          python3 neural_router/quality_benchmark.py --anonymous-live --ledger "$RUNNER_TEMP/ac02-quality.sqlite3"
