@@ -1,0 +1,51 @@
+name: AC-05 verified pilot knowledge exchange
+on:
+  pull_request:
+    paths:
+      - 'src/memory-v2.mjs'
+      - 'src/pilot-evidence.mjs'
+      - 'test/pilot-evidence.test.mjs'
+      - 'scripts/pilot-memory-ac05.mjs'
+      - '.github/workflows/pilot-memory-ac05.yml'
+permissions:
+  contents: read
+jobs:
+  exchange:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - env:
+          G_CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+        run: test "$(git rev-parse HEAD)" = "$G_CANDIDATE_SHA"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 86ba43821411c64559030a4be89c103202c4ed00
+          path: supervised-pilot
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: rabotattsbp-cpu/g-apps
+          ref: c29c444caca815112b9a87504a1c8e2bcdd7e0e8
+          path: public-calendar
+          persist-credentials: false
+      - name: Check pinned inputs and memory regressions
+        run: |
+          test "$(git -C supervised-pilot rev-parse HEAD)" = 86ba43821411c64559030a4be89c103202c4ed00
+          test "$(git -C public-calendar rev-parse HEAD)" = c29c444caca815112b9a87504a1c8e2bcdd7e0e8
+          node --test test/memory-v2.test.mjs test/knowledge-v2.test.mjs test/pilot-evidence.test.mjs
+      - name: Execute the existing offline supervised pilot
+        working-directory: supervised-pilot
+        env:
+          G_PILOT_CALENDAR_SOURCE: ${{ github.workspace }}/public-calendar
+        run: |
+          set -o pipefail
+          bash pilot/run.sh | tee "$RUNNER_TEMP/ac05-pilot.log"
+      - name: Import and exchange actual completed receipts
+        env:
+          G_CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/pilot-memory-ac05.mjs "$RUNNER_TEMP/ac05-pilot.log"
