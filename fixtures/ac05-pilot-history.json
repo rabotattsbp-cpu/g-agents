@@ -1,0 +1,47 @@
+{
+  "identity": {
+    "pilotSha": "86ba43821411c64559030a4be89c103202c4ed00",
+    "appSha": "c29c444caca815112b9a87504a1c8e2bcdd7e0e8",
+    "registrySha": "c6bfafc14c334b0c378c0487b4f626f03c64592f",
+    "modelManifest": "0edcdef34593eac1aa2be9c7d06c432dcf81945adca5eca2f27662c18f168ba0",
+    "runId": 49013273429,
+    "runAttempt": 1
+  },
+  "receipts": [
+    {
+      "actor": "developer_text",
+      "archive_unchanged": true,
+      "candidate_sha256": "7c1507c20d3889bc70b4858834e561ac7c28b259652c8f40b08c141af1a1f5bc",
+      "checks": 11,
+      "original_unchanged": true,
+      "proposal_sha256": "6aa92976f8424751a86559f8c6c67d0bbe3b3cdeb2990c891fa409693bc18b2b",
+      "review_checks": 2188,
+      "reviewer": "inspector",
+      "task": "mapping"
+    },
+    {
+      "actor": "developer_time",
+      "archive_unchanged": true,
+      "candidate_sha256": "33e29e8cc50140c5fc3d2843230e34ae9280a0896f9dc0ac5d0fb944d15245ea",
+      "checks": 14,
+      "original_unchanged": true,
+      "proposal_sha256": "a7b773211ef7a448065ae81ed58bea03bf5d426dc0a4c68b08e0c8a6c83de706",
+      "review_checks": 382,
+      "reviewer": "inspector",
+      "task": "time_search"
+    },
+    {
+      "actor": "developer_integration",
+      "archive_unchanged": true,
+      "candidate_sha256": "84acdc53f329775acc44d51346f6e9e7a7d0d680dfb3cf55a08d4cc21f42d547",
+      "checks": 11,
+      "original_unchanged": true,
+      "proposal_sha256": "1f991b34dee829b7331192c9a43a73f272b74c8744a0396a8c495dde920ffabc",
+      "review_checks": 573,
+      "reviewer": "inspector",
+      "task": "combined"
+    }
+  ],
+  "authority": false,
+  "releaseAllowed": false
+}
