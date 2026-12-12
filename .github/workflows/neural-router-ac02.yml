@@ -1,0 +1,42 @@
+name: G Agents AC-02 Neural Router
+on:
+  pull_request:
+    paths:
+      - 'neural_router/**'
+      - 'src/neural-router-bridge.mjs'
+      - 'scripts/neural-router-*.mjs'
+      - 'test/neural-router-*.test.mjs'
+      - '.github/workflows/neural-router-ac02.yml'
+permissions:
+  contents: read
+concurrency:
+  group: neural-router-ac02-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+jobs:
+  python-regression:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - run: python3 --version && python3 -m compileall -q neural_router
+      - run: python3 -m unittest discover -s tests -v
+        working-directory: neural_router
+  anonymous-live:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - run: node --version && python3 --version
+      - run: node scripts/neural-router-live.mjs --anonymous-live
+      - name: Expanded quality trial (single request, respect cooldown)
+        run: |
+          sleep 65
+          python3 neural_router/quality_benchmark.py --anonymous-live --ledger "$RUNNER_TEMP/ac02-quality.sqlite3"
