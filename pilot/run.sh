@@ -36,5 +36,7 @@ test "$pid" -gt 1
 test "$(sudo -n nsenter -t "$pid" -n -- ip -o link show | wc -l)" -eq 1
 test -z "$(sudo -n nsenter -t "$pid" -n -- ip route show)"
 for i in $(seq 1 30); do if sudo -n nsenter -t "$pid" -n -- curl -fsS --max-time 2 http://127.0.0.1:11434/api/version; then break; fi; sleep 2; done
+export G_PILOT_EVIDENCE_DIR="$RUNNER_TEMP/g-pilot-evidence-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 python3 -m pilot.session "$pid"
+node pilot/export_evidence.mjs "$G_PILOT_EVIDENCE_DIR"
 test -z "$(docker ps -aq --filter name=g-sandbox-)"
