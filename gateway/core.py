@@ -10,6 +10,8 @@ import re
 import sqlite3
 import time
 import stat
+import shutil
+import tempfile
 from sandbox.core import run_task, checked_tree, IMAGE_PATTERN
 
 ID=re.compile(r"[a-zA-Z0-9_-]{1,80}")
@@ -79,7 +81,13 @@ class Gateway:
             need(time.time()<g.expires,"grant expired")
             db.execute("INSERT INTO operations VALUES(?,?,?)",(task,authenticated_actor,"started"))
         try:
-            result=run_task(g.source,list(g.argv),image_id=g.image_id,approved=True,timeout=g.timeout)
+            # Verify the exact private snapshot handed to Sandbox, not merely the earlier source.
+            with tempfile.TemporaryDirectory(dir=self.path.parent,prefix="approved-") as work:
+                snapshot=Path(work)/"input"
+                shutil.copytree(g.source,snapshot,symlinks=True)
+                need(digest_tree(snapshot)==g.source_digest,"approved snapshot changed")
+                need(time.time()<g.expires,"grant expired before launch")
+                result=run_task(snapshot,list(g.argv),image_id=g.image_id,approved=True,timeout=g.timeout)
             state="finished" if result["exit_code"]==0 and not result["timed_out"] else "failed"
         except BaseException:
             with self.connect() as db:db.execute("UPDATE operations SET state='failed' WHERE task=?",(task,))
