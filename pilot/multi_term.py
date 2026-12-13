@@ -99,6 +99,17 @@ assert.deepEqual(ids(baseline,'елка 10:00'),[]);
 assert.deepEqual(ids(baseline,'елка'),['a']);
 assert.deepEqual(ids(baseline,'10:00'),['a']);
 assert.equal(plan.cause,'whole_query');
+const {createHash}=await import('node:crypto');
+for(const [probe,query,expected] of [
+ ['missing_term','елка missing',[]],
+ ['tab_separator','елка\t10:00',['a']]
+]){
+ const actual=ids(modified,query);
+ if(JSON.stringify(actual)!==JSON.stringify(expected)){
+  console.log(JSON.stringify({kind:'repair_counterexample',probe,actual,expected,candidate_sha256:createHash('sha256').update(candidate).digest('hex')}));
+  process.exit(42);
+ }
+}
 assert.deepEqual(ids(modified,'елка 10:00'),['a']);
 assert.deepEqual(ids(modified,'10:00 ЁЛКА'),['a']);
 assert.deepEqual(ids(modified,'елка\t10:00'),['a']);
