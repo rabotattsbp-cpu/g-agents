@@ -51,3 +51,16 @@ class MultiTermTests(unittest.TestCase):
             self.assertEqual(len(calls),1);self.assertFalse(path.exists())
             with self.assertRaises(RuntimeError):m.propose(path,BASE,lambda *_:response({}))
             self.assertFalse(path.exists())
+
+    def test_diagnostic_prompt_has_observations_and_unambiguous_choices(self):
+        with tempfile.TemporaryDirectory() as d:
+            calls=[]
+            def ask(task,attempt,data):
+                calls.append(data["messages"][-1]["content"])
+                return response({**GOOD,"cause":"category"})
+            result=m.propose(Path(d)/"p.json",BASE,ask)
+            self.assertEqual(result["plan"]["cause"],"category")
+            self.assertEqual(len(calls),1)
+            for fragment in ("query 'елка' returned event a","query '10:00' returned event a","query 'елка 10:00' returned no event","whole_query means","category means","time_fields means"):
+                self.assertIn(fragment,calls[0])
+            self.assertNotIn(json.dumps(GOOD),calls[0])

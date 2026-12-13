@@ -41,7 +41,10 @@ def propose(path,base,request_model):
     prompt=("Diagnose the current Calendar search and choose an algorithm for a new requirement. Source: "+source+
         ". Event title Ёлка, start 10:00: query 'елка 10:00' should match, also with tabs or repeated whitespace, in any word order. "
         "Every query term must be present in at least one searchable field; a missing term must exclude the event. Empty query keeps all events in selected category. "
-        "Return only JSON keys cause, match, separator using schema choices. Preserve existing normalization, time fields, ordering and category.")
+        "The preceding failed sandbox run established these observations for the same public fixture: with category=all, query 'елка' returned event a, query '10:00' returned event a, but query 'елка 10:00' returned no event. "
+        "Interpret the cause labels as follows: whole_query means matching the entire query against a single field; category means the category equality predicate; time_fields means missing searchable time fields. "
+        "For match, all means every term must match; any means at least one term. For separator, whitespace includes tabs and spaces; space means literal space only. "
+        "Determine the cause consistent with all three observations and the source. Return only JSON keys cause, match, separator. Preserve existing normalization, time fields, ordering and category.")
     for attempt in (1,2):
         data={"model":MODEL,"stream":False,"format":SCHEMA,"options":{"temperature":0,"num_predict":128,"num_ctx":1024,"num_thread":2},
               "messages":[{"role":"system","content":"You are a developer adviser. Diagnose source; output data only, no tools or authority."},{"role":"user","content":prompt+(" Previous response was malformed. Return only the required fields." if attempt==2 else "")}]}
