@@ -52,3 +52,21 @@ class SelfCorrectionTests(unittest.TestCase):
             for i in range(1000):
                 with self.assertRaises(ValueError):
                     c.repair(Path(d)/"p",BAD,{**v,"probe":"unknown-"+str(i)},lambda *_:self.fail("unauthorized model request"))
+
+    def test_diagnosis_failure_is_bound_and_repairable(self):
+        with tempfile.TemporaryDirectory() as d:
+            for i,cause in enumerate(("category","time_fields")):
+                previous={"base":BASE,"plan":{**GOOD,"cause":cause}}
+                v={"kind":"repair_counterexample","probe":"diagnosis","actual":{"cause":cause,"title":["a"],"time":["a"],"combined":[]},"expected":{"title":["a"],"time":["a"],"combined":["a"]},"candidate_sha256":hashlib.sha256(m.patch(ORIGINAL,previous).encode()).hexdigest()}
+                self.assertEqual(c.counterexample(result(v),ORIGINAL,previous),v)
+                wrong="time_fields" if cause=="category" else "category"
+                with self.assertRaises(ValueError):c.counterexample(result({**v,"actual":{**v["actual"],"cause":wrong}}),ORIGINAL,previous)
+                with self.assertRaises(ValueError):c.counterexample(result({**v,"actual":{**v["actual"],"time":[]}}),ORIGINAL,previous)
+                calls=[]
+                def ask(task,attempt,data):
+                    calls.append(data["messages"][-1]["content"])
+                    return response(GOOD)
+                self.assertEqual(c.repair(Path(d)/str(i),previous,v,ask),{"base":BASE,"plan":GOOD})
+                self.assertEqual(len(calls),1)
+                self.assertIn("query '10:00' returned ['a']",calls[0])
+                self.assertNotIn(json.dumps(GOOD),calls[0])

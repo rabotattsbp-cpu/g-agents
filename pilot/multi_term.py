@@ -98,8 +98,14 @@ const ids=(api,q,c='all')=>api.searchEvents(entries,q,c).map(e=>e.id).sort();
 assert.deepEqual(ids(baseline,'елка 10:00'),[]);
 assert.deepEqual(ids(baseline,'елка'),['a']);
 assert.deepEqual(ids(baseline,'10:00'),['a']);
-assert.equal(plan.cause,'whole_query');
 const {createHash}=await import('node:crypto');
+// Baseline assertions above establish the actual observations. Report a
+// diagnostic mismatch separately from a functional mismatch.
+if(plan.cause!=='whole_query'){
+ console.log(JSON.stringify({kind:'repair_counterexample',probe:'diagnosis',actual:{cause:plan.cause,title:ids(baseline,'елка'),time:ids(baseline,'10:00'),combined:ids(baseline,'елка 10:00')},expected:{title:['a'],time:['a'],combined:['a']},candidate_sha256:createHash('sha256').update(candidate).digest('hex')}));
+ process.exit(42);
+}
+assert.equal(plan.cause,'whole_query');
 for(const [probe,query,expected] of [
  ['missing_term','елка missing',[]],
  ['tab_separator','елка\t10:00',['a']]
