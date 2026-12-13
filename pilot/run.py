@@ -8,7 +8,7 @@ from backup.recovery import restore_backup
 from backup.calendar_recovery_drill import ORIGIN,ASSETS
 from gateway.core import Gateway,Grant,digest_tree
 from .infer import valid_task_expression,exact_pairs
-from . import time_search,combined_search,multi_term
+from . import time_search,combined_search,multi_term,self_correction
 from .team import ROLES,digest
 from .audit_client import AuditSession,AuditedGateway
 
@@ -132,6 +132,15 @@ def run(proposal_path,task="mapping",audit=None):
             except PermissionError:pass
             else:raise AssertionError("unauthorized action accepted")
         result=gateway.execute(actor,{"action":"sandbox.run","task":g.task})
+        if task=="multi_term" and result["state"]=="failed" and result["result"]["exit_code"]==42:
+            observation=self_correction.counterexample(result,original,proposal)
+            assert (app/"core.mjs").read_text()==original and sha(archive)==backup["sha256"]
+            assert not git(restored,"status","--porcelain")
+            try:gateway.execute(actor,{"action":"sandbox.run","task":g.task})
+            except PermissionError:pass
+            else:raise AssertionError("failed grant replay accepted")
+            print("AC076_COUNTEREXAMPLE "+json.dumps(observation,sort_keys=True),flush=True)
+            raise self_correction.RepairableFailure(observation)
         assert result["state"]=="finished",result["result"]["output"][:2000]
         observation=json.loads(result["result"]["output"])
         assert observation["kind"]=="candidate" and observation["checks"]==expected_checks and observation["baseline"]=="FAIL_EXPECTED"
