@@ -8,7 +8,7 @@ from backup.recovery import restore_backup
 from backup.calendar_recovery_drill import ORIGIN,ASSETS
 from gateway.core import Gateway,Grant,digest_tree
 from .infer import valid_task_expression,exact_pairs
-from . import time_search,combined_search
+from . import time_search,combined_search,multi_term
 from .team import ROLES,digest
 from .audit_client import AuditSession,AuditedGateway
 
@@ -80,7 +80,7 @@ console.log("INDEPENDENT_CHECKS="+(checks+10));
 """
 def run(proposal_path,task="mapping",audit=None):
     if type(audit) is not AuditSession or not audit.require_retention or audit.failed or audit.closed:raise PermissionError("active retained audit required")
-    if task not in ("mapping","time_search","combined"):raise ValueError("unknown pilot task")
+    if task not in ("mapping","time_search","combined","multi_term"):raise ValueError("unknown pilot task")
     source=Path(os.environ["G_PILOT_CALENDAR_SOURCE"]).resolve()
     assert git(source,"rev-parse","HEAD").decode().strip()==ORIGIN
     proposal=json.loads(Path(proposal_path).read_text(),object_pairs_hook=exact_pairs)
@@ -88,12 +88,14 @@ def run(proposal_path,task="mapping",audit=None):
         assert type(proposal) is dict and set(proposal)=={"expression"} and valid_task_expression(proposal["expression"])
     elif task=="time_search":
         assert time_search.validate(proposal)
-    else:
+    elif task=="combined":
         assert combined_search.validate(proposal)
-    expected_checks={"mapping":11,"time_search":14,"combined":combined_search.CHECKS}[task]
-    drivers={"mapping":DRIVER,"time_search":time_search.DRIVER,"combined":combined_search.DRIVER}
-    reviews={"mapping":INDEPENDENT,"time_search":time_search.INDEPENDENT,"combined":combined_search.INDEPENDENT}
-    task_id={"mapping":"calendar-search","time_search":"calendar-time-search","combined":"calendar-combined-search"}[task]
+    else:
+        assert multi_term.validate(proposal)
+    expected_checks={"mapping":11,"time_search":14,"combined":combined_search.CHECKS,"multi_term":multi_term.CHECKS}[task]
+    drivers={"mapping":DRIVER,"time_search":time_search.DRIVER,"combined":combined_search.DRIVER,"multi_term":multi_term.DRIVER}
+    reviews={"mapping":INDEPENDENT,"time_search":time_search.INDEPENDENT,"combined":combined_search.INDEPENDENT,"multi_term":multi_term.INDEPENDENT}
+    task_id={"mapping":"calendar-search","time_search":"calendar-time-search","combined":"calendar-combined-search","multi_term":"calendar-multi-term-search"}[task]
     with tempfile.TemporaryDirectory(prefix="g-pilot-") as tmp:
         root=Path(tmp);repo=root/"source";repo.mkdir();app=repo/"calendar";app.mkdir()
         for name,blob in ASSETS.items():
@@ -120,7 +122,7 @@ def run(proposal_path,task="mapping",audit=None):
         (export/"proposal.json").write_text(json.dumps(proposal,ensure_ascii=False))
         (export/"driver.mjs").write_text(drivers[task])
         controller=root/"controller";controller.mkdir(mode=0o700)
-        actor=ROLES[task]
+        actor=ROLES['combined'] if task=='multi_term' else ROLES[task]
         g=Grant(task_id,actor,export,digest_tree(export),os.environ["G_PILOT_NODE_ID"],("node","driver.mjs"),int(time.time())+120,30)
         gateway=AuditedGateway(Gateway(controller,[g],initialize=True),audit)
         denials=[(actor,{"action":"main.write","task":g.task}),("inspector",{"action":"sandbox.run","task":g.task})]
@@ -142,8 +144,11 @@ def run(proposal_path,task="mapping",audit=None):
             assert original.count(time_search.OLD)==1
             old=time_search.OLD;new=time_search.patch(proposal)
             expected=original.replace(old,new)
-        else:
+        elif task=="combined":
             expected=combined_search.patch(original,proposal)
+        else:
+            expected=multi_term.patch(original,proposal)
+            assert proposal["plan"]["cause"]=="whole_query"
         assert observation["candidate"]==expected
         independent=root/"independent";independent.mkdir(mode=0o700)
         (independent/"core.mjs").write_text(original)
@@ -157,7 +162,7 @@ def run(proposal_path,task="mapping",audit=None):
             else:raise AssertionError("developer accepted as reviewer")
         report=reviewer.execute("inspector",{"action":"sandbox.run","task":review.task})
         assert report["state"]=="finished",report["result"]["output"][:2000]
-        review_checks={"mapping":2188,"time_search":382,"combined":combined_search.REVIEW_CHECKS}[task]
+        review_checks={"mapping":2188,"time_search":382,"combined":combined_search.REVIEW_CHECKS,"multi_term":multi_term.REVIEW_CHECKS}[task]
         assert report["result"]["output"].strip()=="INDEPENDENT_CHECKS="+str(review_checks),report
         print("PILOT_INDEPENDENT_OK task="+task+" checks="+str(review_checks),flush=True)
         assert (app/"core.mjs").read_text()==original and sha(archive)==backup["sha256"]
@@ -170,6 +175,8 @@ def run(proposal_path,task="mapping",audit=None):
         patch={"task":task,"file":"calendar/core.mjs","origin":ORIGIN,**proposal}
         if task=="combined":
             patch["changes"]=[{"old":a,"new":b} for a,b in combined_search.changes(proposal)]
+        elif task=="multi_term":
+            patch["changes"]=[{"old":a,"new":b} for a,b in combined_search.changes(proposal["base"])+multi_term.changes(proposal)]
         else:
             patch.update(old=old,new=new)
         if task=="mapping":patch.update(old_field='s.toLocaleLowerCase("ru").includes(q)',new_field="normalizeSearchText(s).includes(q)")

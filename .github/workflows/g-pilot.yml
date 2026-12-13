@@ -42,7 +42,7 @@ jobs:
           echo "G_SANDBOX_IMAGE_ID=$(docker image inspect python@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 --format '{{.Id}}')" >> "$GITHUB_ENV"
       - run: node --version && node --test audit/*.test.mjs test/memory-v2.test.mjs test/knowledge-v2.test.mjs test/pilot-evidence.test.mjs test/pilot-learning-trial.test.mjs
       - run: python3 -m py_compile pilot/*.py
-      - run: python3 -m unittest pilot.test_infer pilot.test_team pilot.test_audit_client pilot.test_retention_lab pilot.test_audited_team pilot.test_integrated pilot.test_planner backup.test_core backup.test_recovery gateway.test_core -v
+      - run: python3 -m unittest pilot.test_infer pilot.test_team pilot.test_audit_client pilot.test_retention_lab pilot.test_audited_team pilot.test_integrated pilot.test_planner pilot.test_multi_term backup.test_core backup.test_recovery gateway.test_core -v
       - env:
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
           G_PILOT_CALENDAR_SOURCE: ${{ github.workspace }}/public-calendar

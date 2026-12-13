@@ -8,6 +8,8 @@ from .team import execute,ROLES
 from .retention_lab import retention_lab
 from .integrated import run_integrated
 from .planner import plan,parse_plan
+from . import multi_term
+from .team import read_proposal,digest as proposal_digest
 from .audit_client import digest
 
 def main(pid):
@@ -23,7 +25,7 @@ def main(pid):
                 p=subprocess.run(["sudo","-n","nsenter","-t",pid,"-n","--","setpriv","--reuid",str(os.getuid()),"--regid",str(os.getgid()),"--init-groups","--","env","-i","PATH=/usr/bin:/bin","LANG=C.UTF-8","/usr/bin/python3","-m","pilot.infer","--worker"],input=json.dumps(data).encode(),stdout=subprocess.PIPE,check=True,timeout=110)
                 if len(p.stdout)>65536:raise ValueError("model response too large")
                 return json.loads(p.stdout,object_pairs_hook=exact_pairs)
-            actor="director_adviser" if task=="planning" else ROLES[task]
+            actor="director_adviser" if task=="planning" else ROLES["combined"] if task=="multi_term" else ROLES[task]
             return audit.invoke("model.infer",{"task":task,"actor":actor,"attempt":attempt,"request":data},call)
         output=io.StringIO()
         def develop():
@@ -33,13 +35,28 @@ def main(pid):
                 proposed=audit.invoke("team.plan",{"priority":priority,"tasks":list(ROLES),"authority":False},lambda:plan(request_model,priority))
                 accepted=parse_plan(json.dumps(proposed),priority)
                 receipts=execute(root/"team",lambda task,path:infer(path,task,request_model),lambda path,task:run(path,task,audit),emit=print,perform=audit.invoke,order=accepted["order"])
-            return {"verifiedOutput":output.getvalue(),"receipts":receipts,"plan":accepted}
+                base=read_proposal(root/"team"/"combined.json","combined")
+                dependency=receipts["combined"]
+                assert proposal_digest(base)==dependency["proposal_sha256"]
+                path=root/"multi-term.json"
+                proposed=audit.invoke("team.diagnose",{"actor":ROLES["combined"],"dependency":dependency["candidate_sha256"],"task":"multi_term"},lambda:multi_term.propose(path,base,request_model))
+                assert proposed["base"]==base
+                def review_complex():
+                    receipt=run(path,"multi_term",audit)
+                    assert receipt["task"]=="multi_term" and receipt["actor"]==ROLES["combined"] and receipt["reviewer"]=="inspector"
+                    assert receipt["checks"]==multi_term.CHECKS and receipt["review_checks"]==multi_term.REVIEW_CHECKS and receipt["original_unchanged"] is True and receipt["archive_unchanged"] is True
+                    assert receipt["proposal_sha256"]==proposal_digest(proposed)
+                    assert json.loads(path.read_text(),object_pairs_hook=exact_pairs)==proposed
+                    return receipt
+                complex_receipt=audit.invoke("team.review",{"task":"multi_term","actor":ROLES["combined"],"reviewer":"inspector","proposal_sha256":proposal_digest(proposed)},review_complex)
+                print("AC075_COMPLEX "+json.dumps(complex_receipt,sort_keys=True),flush=True)
+            return {"verifiedOutput":output.getvalue(),"receipts":receipts,"plan":accepted,"complex":complex_receipt}
         try:
             result=audit.invoke("pilot.team",{"tasks":list(ROLES),"roles":list(ROLES.values())+["inspector"],"authority":False},develop)
             identity={"pilotSha":os.environ["EXPECTED_SHA"],"appSha":"c29c444caca815112b9a87504a1c8e2bcdd7e0e8","registrySha":"c6bfafc14c334b0c378c0487b4f626f03c64592f","modelManifest":"0edcdef34593eac1aa2be9c7d06c432dcf81945adca5eca2f27662c18f168ba0","runId":int(os.environ["GITHUB_RUN_ID"]),"runAttempt":int(os.environ["GITHUB_RUN_ATTEMPT"])}
             receipts=list(result["receipts"].values())
             integration=audit.invoke("pilot.memory_learning",{"identity":identity,"receipts":receipts},lambda:run_integrated(pid,audit,identity,receipts))
-            final={"identity":identity,"receipts":receipts,"learning":integration,"teamOutput":result["verifiedOutput"],"plan":result["plan"],"authority":False,"releaseAllowed":False}
+            final={"identity":identity,"receipts":receipts,"learning":integration,"teamOutput":result["verifiedOutput"],"plan":result["plan"],"complex":result["complex"],"authority":False,"releaseAllowed":False}
             audit.append("REVIEW",final)
             state=audit.finish()
             signed=json.loads((evidence/"evidence.json").read_text())
